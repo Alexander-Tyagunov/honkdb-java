@@ -44,7 +44,7 @@ final class ServerTest {
     private ServerTest() {}
 
     /** The real server with an empty database or the demo shop in a new folder. */
-    private static final class RealServer implements AutoCloseable {
+    static final class RealServer implements AutoCloseable {
         private final Path folder = Files.createTempDirectory("server");
         private final Path database = folder.resolve("test.lobster");
         private final Path log = folder.resolve("log.txt");
@@ -62,6 +62,15 @@ final class ServerTest {
 
         /** Runs a command of the program on the database before the server starts. */
         RealServer(boolean isDemo, List<String> command, String... options) throws Exception {
+            this(isDemo, command, true, List.of(options));
+        }
+
+        static RealServer withoutBackups(List<String> options) throws Exception {
+            return new RealServer(false, List.of(), false, options);
+        }
+
+        private RealServer(boolean isDemo, List<String> command, boolean hasBackups, List<String> options)
+                throws Exception {
             program = System.getenv().getOrDefault("LOBSTER_BIN", "");
             if (program.isEmpty()) {
                 throw new Skipped("LOBSTER_BIN is not set");
@@ -76,8 +85,9 @@ final class ServerTest {
                 port = free.getLocalPort();
             }
             List<String> serve = new ArrayList<>(List.of(program, "serve", database.toString(), "--listen",
-                    "127.0.0.1:" + port, "--backup-dir", folder.toString()));
-            serve.addAll(List.of(options));
+                    "127.0.0.1:" + port));
+            serve.addAll(hasBackups ? List.of("--backup-dir", folder.toString()) : List.of());
+            serve.addAll(options);
             ProcessBuilder builder = new ProcessBuilder(serve).directory(folder.toFile())
                     .redirectErrorStream(true).redirectOutput(log.toFile());
             builder.environment().clear();
@@ -105,7 +115,11 @@ final class ServerTest {
         }
 
         String token(String role) throws Exception {
-            String out = run("token", "add", database.toString(), role, "--role", role);
+            return token(role, role);
+        }
+
+        String token(String name, String role) throws Exception {
+            String out = run("token", "add", database.toString(), name, "--role", role);
             return Arrays.stream(out.split("\\s+")).filter(word -> word.startsWith("lob" + "_")).findFirst()
                     .orElseThrow(() -> new AssertionError("there is no token in the output"));
         }

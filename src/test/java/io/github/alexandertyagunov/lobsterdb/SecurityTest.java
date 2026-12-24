@@ -325,7 +325,9 @@ final class SecurityTest {
     static void sdk17_bld01_bld06_FilesOfTheSdk() throws Exception {
         List<String> files = new ArrayList<>();
         try (Stream<Path> all = Files.walk(Path.of(""))) {
-            for (Path file : all.filter(Files::isRegularFile).filter(f -> !f.startsWith(".git")).toList()) {
+            // ConformanceTest looks at the copy in conformance. Its tokens are not real.
+            for (Path file : all.filter(Files::isRegularFile)
+                    .filter(f -> !f.startsWith(".git") && !f.startsWith("conformance")).toList()) {
                 files.add(file.toString().replace("io/github/alexandertyagunov/lobsterdb/", ""));
                 String text = Files.readString(file);
                 // In two parts, so this file does not have them.
@@ -336,7 +338,9 @@ final class SecurityTest {
             }
         }
         equal("files", new TreeSet<>(List.of("""
-                .gitignore LICENSE README.md held-tests.txt scripts/check.sh src/example/java/FilesExample.java
+                .gitattributes .gitignore CHANGELOG.md COMPATIBILITY.md LICENSE README.md SECURITY.md
+                docs/guide.md held-tests.txt src/test/java/Cases.java src/test/java/ConformanceTest.java
+                scripts/check.sh src/example/java/FilesExample.java
                 src/example/java/QueryExample.java src/example/java/WriteExample.java
                 src/main/java/Address.java src/main/java/Answers.java
                 src/main/java/Client.java src/main/java/Connections.java src/main/java/JsonReader.java
@@ -352,14 +356,15 @@ final class SecurityTest {
         isTrue("the module needs another one", !module.contains("requires"));
     }
 
+    /** ServerTest runs these examples. This compares the text and runs nothing from the guide. */
     @Test
-    static void readmeQuotesTheExamples() throws Exception {
+    static void guideQuotesTheExamples() throws Exception {
         StringBuilder examples = new StringBuilder();
         for (String name : List.of("QueryExample", "WriteExample", "FilesExample")) {
             examples.append(Files.readString(Path.of("src/example/java", name + ".java")));
         }
-        String[] blocks = Files.readString(Path.of("README.md")).split("```java\n");
-        equal("examples in the README", 3, blocks.length - 1);
+        String[] blocks = Files.readString(Path.of("docs/guide.md")).split("```java\n");
+        equal("examples in the guide", 3, blocks.length - 1);
         for (int i = 1; i < blocks.length; i++) {
             String block = blocks[i].substring(0, blocks[i].indexOf("```"));
             String body = block.indent(8).replaceAll("(?m)^ +$", "");
