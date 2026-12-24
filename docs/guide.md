@@ -26,7 +26,7 @@ The examples work with the demo shop. `lobster demo shop.lobster` makes it, and 
 [page about the server](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#start) tells how to start
 a server with it.
 
-The three examples on this page are the inside of a method. The package of the client is
+The four examples on this page are the inside of a method. The package of the client is
 `io.github.alexandertyagunov.lobsterdb`. The types for data, such as `Result`, are in its class `Types`.
 
 ```java
@@ -75,6 +75,77 @@ value.
 
 A `Json` value is the text that the database has. An object in it can have a name two times, and the client does not
 change this. Many programs that read JSON then use only the last value.
+
+## Change a record
+
+Two programs can read the same record, calculate and write. Then the later write replaces the earlier one, and a change
+is lost. `edit` prevents this. It needs a token with the role `write`.
+
+**Warning: this example changes item 2.** Try it with the demo shop.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    // Warning: this changes item 2. Try it with the demo shop.
+    db.edit("items", 2, List.of("quantity"), item -> Map.of("quantity", item.getLong("quantity") + 1));
+} catch (LobsterException.UnknownOutcome e) {
+    System.err.println("The change can be saved or not. Look before you make it again.");
+    System.exit(1);
+}
+```
+
+1. `edit` reads the fields in the list, here `quantity`, and calls your function with them.
+2. It sends the fields that the function returns, together with the values that it read.
+3. The server compares and saves in one step. When one of the values is different now, it saves nothing. `edit` waits a
+   short time and starts again, at most 5 times in total.
+
+Put each field that the function uses into the list. `edit` does not notice a change of another field.
+
+**The function must only calculate.** It can run up to 5 times, so it must not send mail, charge money or do anything
+else outside the database. Do that after `edit` has returned.
+
+- The function gets a `RecordView`. Its methods, such as `getLong`, `getDecimal` and `getString`, throw an error for null,
+  so a missing value does not count as 0. `isNull` tells if a field has no value.
+- The function can return only fields from the list. When it returns none, nothing is written, and the result of `edit`
+  is empty.
+- An exception of the function stops `edit`. The caller gets this exception as it is, and nothing is saved.
+- After the 5th time, the error is `RecordChanged`, and nothing was saved. This can happen when many clients change one
+  record. You can call `edit` again.
+- After `UnknownOutcome`, the change can be saved. `edit` stops at once and does not call the function again.
+- The time limit of a call is for all runs together. It does not stop your function. After `Timeout`, nothing was saved.
+- When there is no such record, or the token cannot read it, the code is `record_not_found`. `status()` is 0, because the
+  query itself did not fail.
+- The last argument can be a reason for the history, as in `write`.
+
+The list cannot have:
+
+- a field of the type `file` or `json`, or of a type that this version does not know. `edit` refuses it before the
+  function runs.
+- a computed field. The server refuses it with `invalid_value` and saves nothing, but the function has already run one
+  time.
+- `id`, which never changes.
+- a field with the name `not`, `true`, `false` or `null`, in upper or lower case. In a query, these words mean something
+  else. You can still change such a field with `Change.update` and `expecting`.
+
+Names keep upper and lower case, so `total` and `Total` are two fields. The name of a collection cannot be `select` or
+`from`.
+
+`edit` is for a server that reads each `float` exactly. The server in [COMPATIBILITY.md](../COMPATIBILITY.md) does not do
+this for very large and very small ones yet. With such a value in the list, `edit` saves nothing, and the error is
+`RecordChanged` or `Request`.
+
+### Expect old values yourself
+
+`expecting` adds the values that you read before to an `update` or a `delete`:
+
+```text
+Change.update("items", 2, Map.of("quantity", 4)).expecting(Map.of("quantity", 3))
+```
+
+When one of them is different now, `write` saves nothing of the call, and the error is `RecordChanged`. `position()` is
+the number of the change. The client does not repeat the write. Read the record again before you decide. `null` is for a
+field without a value.
+
+Without `edit` or `expecting`, the later write replaces the fields that it has.
 
 ## Write
 
@@ -160,6 +231,7 @@ Each error is a `LobsterException`, which no method must declare. Its class tell
 | --- | --- |
 | `Config` | the address, the token or an option is not valid. Nothing was sent |
 | `Request` | the client or the server refused the input. Nothing was saved |
+| `RecordChanged` | a record does not have the values that the write expects. Nothing was saved |
 | `Auth` | the token is not valid, or its role does not permit the call |
 | `Connection` | there is no connection, or it broke. A write was not sent |
 | `Timeout` | there was no answer in time, or the thread was interrupted. No write was saved |
@@ -168,11 +240,11 @@ Each error is a `LobsterException`, which no method must declare. Its class tell
 | `Protocol` | the answer is not one of this API, or it is too large |
 | `UnknownOutcome` | a write was sent, and there is no clear answer. **It can be saved** |
 
-- `code()` is the reason for programs, such as `not_unique`. Two codes come from the client. `repeated_name` is for an
-  answer with an object that has a name two times, because two programs can read it in two ways. `request_check_failed`
+- `code()` is the reason for programs, such as `not_unique`. Two codes come only from the client. `repeated_name` is for
+  an answer with an object that has a name two times, because two programs can read it in two ways. `request_check_failed`
   is for an answer that has no proof that it is for this request, see [Connection](#connection).
 - `requestId()` finds the call in the log of the server.
-- `position()` is the number of the wrong change. `start()` and `end()` mark the wrong part of the query.
+- `position()` is the number of the change. `start()` and `end()` mark the wrong part of the query.
 - The text of an error has no value, no token and no address.
 - `serverMessage()` and `serverHint()` return the text of the server. It can have names of collections, fields and
   choices, and names from your request. Do not log it, and do not show it to other people.
@@ -216,8 +288,9 @@ connection. This is slower.
 | Limit | Value |
 | --- | --- |
 | Time for a connection, and again for its TLS handshake | 5 s, or `connectTimeout` |
-| Time for a call with its repetitions | 40 s, or `timeout` |
+| Time for a call with its repetitions, and for all runs of `edit` | 40 s, or `timeout` |
 | Time for a call with a file | 150 s, or `timeout` |
+| Runs of the function of `edit` | 5 |
 | Connections | 64 |
 | Size of a request | 4 MiB |
 | Size of a file | 25 MiB |
@@ -231,6 +304,8 @@ The client repeats a read at most two times: after a broken connection, and afte
 has the header `Retry-After`. It waits for the time in this header, at most 10 s, and never longer than the time of the
 call. The reads are `describe`, `query`, `history`, `downloadFile`, `health` and `ready`. A busy server is an answer for
 `ready`, so this call does not wait for it. The client repeats no write, no backup and no `dryRun`.
+`edit` makes a new write after it has read the record again, and only when the server told that the earlier one saved
+nothing.
 
 ## Tests
 
@@ -241,5 +316,5 @@ scripts/check.sh "$JAVA_HOME" /path/to/lobster
 The first argument is the folder of a JDK, and the second is the program `lobster`. The script downloads nothing. It
 compiles the client, runs all tests, and fails when a test did not run.
 
-The three examples come from [src/example/java](../src/example/java). A test runs them against a server with the demo
+The four examples come from [src/example/java](../src/example/java). A test runs them against a server with the demo
 shop, and another one compares them with this page.

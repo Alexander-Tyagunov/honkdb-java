@@ -407,10 +407,13 @@ final class ServerTest {
         // The data that a reader has: the demo shop, as the program makes it.
         try (RealServer server = new RealServer(true); Client client = server.client("write")) {
             String before = products(client);
+            String quantity = "items | where id = 2 | select quantity";
+            long old = (Long) client.query(quantity).rows().get(0).get(0);
             String out = runExamples("http://127.0.0.1:" + server.port, server.token("admin"));
             String after = products(client);
             equal("output", "3\n1\n" + after, out);
             isTrue("the write changed nothing", !after.equals(before) && after.contains("Lamp 24.5\n"));
+            equal("item 2", old + 1, client.query(quantity).rows().get(0).get(0));
             equal("item 1", 0, client.query("items | where id = 1 | select id").rows().size());
         }
     }
@@ -435,7 +438,13 @@ final class ServerTest {
                 + "\"collection\":\"documents\",\"record\":{\"title\":\"Bill of March\",\"scan\":{"
                 + "\"name\":\"march.txt\",\"content\":\"MjQuNTAgRVVSCg==\"}}}]}";
         String change = "{\"collection\":\"products\",\"id\":\"1\",\"before\":null,\"after\":null}";
+        String edited = "{\"changes\":[{\"op\":\"update\",\"collection\":\"items\",\"id\":2,\"record\":{"
+                + "\"quantity\":4},\"expected\":{\"quantity\":\"3\"}}]}";
         Map<String, String> answers = Map.of(
+                "POST /v1/query {\"query\":\"items | where id = $id | select id, quantity\",\"params\":{\"id\":2}}",
+                json("{\"columns\":[\"id\",\"quantity\"],\"types\":[\"int\",\"int\"],\"rows\":[[\"2\",\"3\"]],"
+                        + "\"stats\":{\"rows\":1,\"truncated\":false}}"),
+                "POST /v1/write " + sorted(edited), json("{\"committed\":true,\"inserted_ids\":[]}"),
                 "POST /v1/query {\"query\":\"products | where price > $least | sort -price | select name, price\","
                         + "\"params\":{\"least\":{\"type\":\"decimal\",\"value\":\"5\"}}}",
                 json("{\"columns\":[\"name\",\"price\"],\"types\":[\"string\",\"decimal\"],\"rows\":["
@@ -476,7 +485,7 @@ final class ServerTest {
         Path folder = Files.createTempDirectory("examples");
         List<String> command = new ArrayList<>(List.of(Tests.program("javac"), "-proc:none", "-cp",
                 System.getProperty("java.class.path"), "-d", folder.toString()));
-        List<String> names = List.of("WriteExample", "QueryExample", "FilesExample");
+        List<String> names = List.of("WriteExample", "QueryExample", "EditExample", "FilesExample");
         for (String name : names) {
             Path file = folder.resolve(name + ".java");
             String source = Files.readString(Path.of("src/example/java", name + ".java"));

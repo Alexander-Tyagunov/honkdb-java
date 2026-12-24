@@ -11,6 +11,7 @@ import io.github.alexandertyagunov.lobsterdb.Transport.Call;
 import io.github.alexandertyagunov.lobsterdb.Types.Backup;
 import io.github.alexandertyagunov.lobsterdb.Types.Change;
 import io.github.alexandertyagunov.lobsterdb.Types.DryRunResult;
+import io.github.alexandertyagunov.lobsterdb.Types.EditFunction;
 import io.github.alexandertyagunov.lobsterdb.Types.FilePlace;
 import io.github.alexandertyagunov.lobsterdb.Types.History;
 import io.github.alexandertyagunov.lobsterdb.Types.HistoryRequest;
@@ -25,6 +26,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -182,6 +184,12 @@ public final class Client implements AutoCloseable {
 
     /** Runs a query. */
     public Result query(Query query) {
+        Answer answer = ask(query, transport.callLimit);
+        return read("query", answer.body(), () -> Answers.result(answer.body(), answer.requestId()));
+    }
+
+    /** Sends a query with a limit in nanoseconds. */
+    Answer ask(Query query, long limit) {
         if (query.maxRows() < 0) {
             throw refuse("maxRows must not be negative");
         }
@@ -197,13 +205,45 @@ public final class Client implements AutoCloseable {
             request.put("zone", query.zone());
         }
         Call call = post("query", "/v1/query", request, true, true);
-        Answer answer;
         try {
-            answer = transport.send(call);
+            return transport.send(call, limit);
         } catch (LobsterException e) {
             throw e.locateIn(query.text());
         }
-        return read("query", answer.body(), () -> Answers.result(answer.body(), answer.requestId()));
+    }
+
+    /** Does the same as the other method with this name, without a reason for the history. */
+    public <E extends Exception> Optional<WriteResult> edit(
+            String collection, long id, List<String> fields, EditFunction<E> change) throws E {
+        return edit(collection, id, fields, change, "");
+    }
+
+    /**
+     * Reads fields of a record, calls the function with them, and saves the fields that the function returns. When
+     * another client changed one of these fields in the meantime, it reads again and calls the function again. So no
+     * change is lost.
+     *
+     * <p>The function only calculates. It can run up to 5 times, so it must not send mail, charge money or do anything
+     * else outside the database. It can return only names from the list. An exception of the function stops the edit,
+     * and the caller gets it as it is.
+     *
+     * <p>After 5 runs, the error is {@link LobsterException.RecordChanged}, and nothing was saved. This can happen when
+     * many clients change one record. After {@link LobsterException.UnknownOutcome}, the change can be saved, and the
+     * function does not run again. The time limit of a call is for all runs together. It does not stop the function
+     * itself.
+     *
+     * @param fields no field of the type file or json, and no computed one. For a computed one, the server refuses the
+     *     write, and the function has already run
+     * @param reason a text for the history, or an empty one
+     * @return empty when the function returned no fields. Then nothing was written
+     * @throws E when the function throws it
+     */
+    public <E extends Exception> Optional<WriteResult> edit(
+            String collection, long id, List<String> fields, EditFunction<E> change, String reason) throws E {
+        if (change == null) {
+            throw refuse("an edit needs a function");
+        }
+        return new Edit(this, collection, id, fields).run(change, reason);
     }
 
     /** Saves all changes, or none of them. It returns when they are on the disk. */
@@ -217,9 +257,14 @@ public final class Client implements AutoCloseable {
      * @param reason a text for the history, or an empty one
      */
     public WriteResult write(List<Change> changes, String reason) {
+        return write(changes, reason, transport.callLimit);
+    }
+
+    /** Sends a write with a limit in nanoseconds. */
+    WriteResult write(List<Change> changes, String reason, long limit) {
         // The caller can change the list while the call runs.
         List<Change> all = List.copyOf(changes);
-        Answer answer = transport.send(post("write", "/v1/write", writeRequest(all, reason), false, false));
+        Answer answer = transport.send(post("write", "/v1/write", writeRequest(all, reason), false, false), limit);
         return written("write", answer.body(),
                 () -> Answers.written(answer.body(), all.size(), answer.isReplayed(), answer.requestId()));
     }

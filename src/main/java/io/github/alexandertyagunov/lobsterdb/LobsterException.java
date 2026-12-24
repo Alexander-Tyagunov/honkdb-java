@@ -76,16 +76,17 @@ public abstract sealed class LobsterException extends RuntimeException {
         return operation;
     }
 
-    /** The HTTP status, or 0 without an answer. */
+    /** The HTTP status, or 0 when no answer with an error is the reason. */
     public int status() {
         return status;
     }
 
     /**
      * The reason for programs, such as "not_unique". It is empty when the answer does not come from the API. The
-     * server can have codes that are not in its documentation yet. Two codes come from the client: "repeated_name"
-     * for an answer with an object that has a name twice, and "request_check_failed" for an answer that has no proof
-     * that it is for this request.
+     * server can have codes that are not in its documentation yet. Two codes come only from the client:
+     * "repeated_name" for an answer with an object that has a name twice, and "request_check_failed" for an answer
+     * that has no proof that it is for this request. {@link Client#edit} also makes "record_not_found" itself, with
+     * the status 0, when its query finds no record.
      */
     public String code() {
         return code;
@@ -160,6 +161,15 @@ public abstract sealed class LobsterException extends RuntimeException {
         return new UnknownOutcome(new Facts(operation, status, code, requestId, text()), reason);
     }
 
+    /** Adds this fact to an error that does not tell it. */
+    LobsterException withNothingSaved() {
+        String all = reason + (reason.isEmpty() ? "" : ", ") + "nothing was saved";
+        if (this instanceof Timeout) {
+            return new Timeout(new Facts(operation, status, code, requestId, text()), all);
+        }
+        return this instanceof Connection ? new Connection(operation, all) : this;
+    }
+
     static Request refuse(String reason) {
         return new Request(Facts.of(""), reason);
     }
@@ -222,6 +232,18 @@ public abstract sealed class LobsterException extends RuntimeException {
         private static final long serialVersionUID = 1;
 
         Request(Facts facts, String reason) {
+            super(facts, reason);
+        }
+    }
+
+    /**
+     * A record no longer has the values that the write expects. Nothing was saved. Read the record again before you
+     * decide what to write.
+     */
+    public static final class RecordChanged extends LobsterException {
+        private static final long serialVersionUID = 1;
+
+        RecordChanged(Facts facts, String reason) {
             super(facts, reason);
         }
     }
