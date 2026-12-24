@@ -13,6 +13,7 @@ import java.lang.annotation.Target;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.Security;
 import java.util.ArrayList;
@@ -66,12 +67,15 @@ final class Tests {
     public static void main(String[] only) throws Exception {
         // The JDK refuses old versions of TLS itself. Without this, no test shows that the client does too.
         Security.setProperty("jdk.tls.disabledAlgorithms", "");
+        // These tests wait for an approval. They never start, also when somebody gives their name.
+        List<String> held = Files.readAllLines(Path.of("held-tests.txt"));
+        held.forEach(name -> System.out.println("HELD " + name));
         ExecutorService pool = Executors.newFixedThreadPool(6);
         Map<String, Future<String>> results = new TreeMap<>();
         for (Class<?> owner : CLASSES) {
             for (Method method : owner.getDeclaredMethods()) {
                 String name = owner.getSimpleName() + "." + method.getName();
-                if (method.isAnnotationPresent(Test.class)
+                if (method.isAnnotationPresent(Test.class) && !held.contains(name)
                         && (only.length == 0 || Arrays.stream(only).anyMatch(name::contains))) {
                     results.put(name, pool.submit(() -> run(method)));
                 }
@@ -84,8 +88,8 @@ final class Tests {
             System.out.println(result.getKey() + ": " + text);
         }
         pool.shutdown();
-        System.out.printf("%d passed, %d failed, %d skipped, Java %s%n",
-                counts[0], counts[1], counts[2], Runtime.version());
+        System.out.printf("%d passed, %d failed, %d skipped, %d held, Java %s%n",
+                counts[0], counts[1], counts[2], held.size(), Runtime.version());
         System.exit(counts[1] == 0 && counts[0] > 0 ? 0 : 1);
     }
 

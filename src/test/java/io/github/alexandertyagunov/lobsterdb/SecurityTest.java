@@ -336,7 +336,7 @@ final class SecurityTest {
             }
         }
         equal("files", new TreeSet<>(List.of("""
-                .gitignore LICENSE README.md scripts/check.sh src/example/java/FilesExample.java
+                .gitignore LICENSE README.md held-tests.txt scripts/check.sh src/example/java/FilesExample.java
                 src/example/java/QueryExample.java src/example/java/WriteExample.java
                 src/main/java/Address.java src/main/java/Answers.java
                 src/main/java/Client.java src/main/java/Connections.java src/main/java/JsonReader.java
