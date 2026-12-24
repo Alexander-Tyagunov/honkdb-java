@@ -1,0 +1,426 @@
+package io.github.alexandertyagunov.lobsterdb;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.OptionalLong;
+
+/**
+ * The data that a {@link Client} takes and returns. The names can change until the first release.
+ *
+ * <p>{@code toString} of a type with data gives only a summary, so a log does not get the data by accident.
+ */
+public final class Types {
+    private Types() {}
+
+    /**
+     * A query with its limits.
+     *
+     * @param text a query in LobsterQuery. Never put a value from a person into it
+     * @param params the values for the names in the text: "status" is the name for $status. The server puts a
+     *     value in its place after it has read the text, so a value cannot change the query. A value is null, a
+     *     {@link Boolean}, an integer, a {@link Double}, a {@link String}, a {@link BigDecimal}, a
+     *     {@link java.time.LocalDate}, an {@link Instant}, an {@link Appointment} or a {@link Param}. A
+     *     {@link List} of them is for "in $name"
+     * @param maxRows the most rows of the result. 0 means the default of the server
+     * @param zone the time zone of this query, such as "Europe/Berlin". Empty means that of the database
+     */
+    public record Query(String text, Map<String, ?> params, int maxRows, String zone) {
+        public Query {
+            Objects.requireNonNull(text, "text");
+            params = copy(params);
+            Objects.requireNonNull(zone, "zone");
+        }
+
+        public Query(String text) {
+            this(text, Map.of(), 0, "");
+        }
+
+        public Query(String text, Map<String, ?> params) {
+            this(text, params, 0, "");
+        }
+
+        @Override
+        public String toString() {
+            return "Query(" + text.length() + " chars, " + params.size() + " params)";
+        }
+    }
+
+    /** A value of a parameter whose type Java cannot tell. */
+    public static final class Param {
+        final String type;
+        final Object value;
+
+        private Param(String type, Object value) {
+            this.type = type;
+            this.value = value;
+        }
+
+        /** An amount in a currency such as "EUR", for a field of the type money. */
+        public static Param money(String currency, BigDecimal amount) {
+            if (!currency.matches("[A-Z]{3}")) {
+                throw LobsterException.refuse("a currency has three capital letters, such as EUR");
+            }
+            return new Param("money " + currency, Objects.requireNonNull(amount, "amount"));
+        }
+
+        /** A record of a collection, for a field that links to it. */
+        public static Param link(String collection, long id) {
+            if (!Values.isPlain(collection) || id <= 0) {
+                throw LobsterException.refuse("a link needs a collection and an id");
+            }
+            return new Param("link " + collection, Long.toString(id));
+        }
+
+        /** One of the choices of a field. A String works too, when the field tells the type. */
+        public static Param choice(String name) {
+            return new Param("choice", Objects.requireNonNull(name, "name"));
+        }
+
+        @Override
+        public String toString() {
+            return "Param";
+        }
+    }
+
+    /**
+     * The answer to a query.
+     *
+     * <p>A row has one value for each column. Null is null for each type:
+     *
+     * <ul>
+     *   <li>int, link: {@link Long}
+     *   <li>float: {@link Double}
+     *   <li>decimal, money: {@link BigDecimal}
+     *   <li>bool: {@link Boolean}
+     *   <li>string, choice: {@link String}
+     *   <li>date: {@link java.time.LocalDate}
+     *   <li>timestamp: {@link Instant}
+     *   <li>appointment: {@link Appointment}
+     *   <li>file: {@link FileInfo}
+     *   <li>json, and a type that this version does not know: {@link Json}
+     * </ul>
+     *
+     * @param types the type of each column, such as "int" or "link customers"
+     * @param requestId finds the call in the log of the server
+     */
+    public record Result(
+            List<String> columns, List<String> types, List<List<Object>> rows, Stats stats, String requestId) {
+        /**
+         * Each row as a map from the name of its column.
+         *
+         * @throws LobsterException.Request when two columns have the same name, because one would be lost
+         */
+        public List<Map<String, Object>> records() {
+            if (columns.stream().distinct().count() != columns.size()) {
+                throw LobsterException.refuse("two columns of the result have the same name");
+            }
+            List<Map<String, Object>> records = new ArrayList<>(rows.size());
+            for (List<Object> row : rows) {
+                Map<String, Object> record = new LinkedHashMap<>();
+                for (int i = 0; i < row.size(); i++) {
+                    record.put(columns.get(i), row.get(i));
+                }
+                records.add(record);
+            }
+            return records;
+        }
+
+        @Override
+        public String toString() {
+            return "Result(" + columns.size() + " columns, " + rows.size() + " rows)";
+        }
+    }
+
+    /**
+     * How the server ran a query. The plan is empty, and scanned and elapsed are 0, for a token with a role of
+     * the database, because they depend on records that the role hides.
+     *
+     * @param truncated true when the limit of rows removed rows from the result
+     */
+    public record Stats(String plan, long rows, long scanned, boolean truncated, Duration elapsed) {
+        @Override
+        public String toString() {
+            return "Stats(" + rows + " rows, truncated: " + truncated + ")";
+        }
+    }
+
+    /**
+     * JSON as text. It is only checked when the client sends it. A value from the server can have a name twice in an
+     * object, because the server keeps what a person wrote. Many JSON libraries then use only the last one.
+     */
+    public record Json(String text) {
+        public Json {
+            Objects.requireNonNull(text, "text");
+        }
+
+        @Override
+        public String toString() {
+            return "Json(" + text.length() + " chars)";
+        }
+    }
+
+    /**
+     * A local time with its own time zone.
+     *
+     * @param local what a clock on the wall shows
+     * @param zone a name such as "Europe/Paris". It is a text, because Java perhaps does not know the zone
+     */
+    public record Appointment(LocalDateTime local, String zone) {
+        public Appointment {
+            Objects.requireNonNull(local, "local");
+            Objects.requireNonNull(zone, "zone");
+        }
+
+        @Override
+        public String toString() {
+            return "Appointment";
+        }
+    }
+
+    /**
+     * One operation of a write.
+     *
+     * <p>A value of a record is null, a {@link Boolean}, an integer, a {@link Double}, a {@link String}, a
+     * {@link BigDecimal}, a {@link java.time.LocalDate}, an {@link Instant}, an {@link Appointment}, a
+     * {@link NewFile} or a {@link Json}. A double is not exact: use BigDecimal for decimal and money fields. An
+     * Instant and an Appointment keep their microseconds.
+     */
+    public static final class Change {
+        final String operation;
+        final Map<String, ?> members;
+
+        private Change(String operation, Map<String, ?> members) {
+            this.operation = Objects.requireNonNull(operation, "operation");
+            this.members = copy(members);
+        }
+
+        /** Adds a record. */
+        public static Change insert(String collection, Map<String, ?> record) {
+            return new Change("insert", Map.of("collection", collection, "record", copy(record)));
+        }
+
+        /** Changes the given fields of a record. */
+        public static Change update(String collection, long id, Map<String, ?> record) {
+            return new Change("update", Map.of("collection", collection, "id", id, "record", copy(record)));
+        }
+
+        /** Removes a record. */
+        public static Change delete(String collection, long id) {
+            return new Change("delete", Map.of("collection", collection, "id", id));
+        }
+
+        /** Takes back an earlier change. */
+        public static Change undo(long change) {
+            return new Change("undo", Map.of("change", change));
+        }
+
+        /**
+         * Any other operation of the server, such as "create_collection", with its members. A member can also
+         * be a {@link List} or a {@link Map}.
+         */
+        public static Change operation(String operation, Map<String, ?> members) {
+            return new Change(operation, members);
+        }
+
+        @Override
+        public String toString() {
+            return "Change";
+        }
+    }
+
+    /**
+     * The answer to a write that is on the disk.
+     *
+     * @param change the number in the history. It is 0 when the database keeps none, when nothing changed, and
+     *     for a token with a role of the database
+     * @param defaults the values that the server added to new records
+     * @param areDefaultsCut true when some defaults are missing here, because there are too many
+     * @param triggers the triggers that ran, or null
+     * @param requestId finds the call in the log of the server
+     */
+    public record WriteResult(
+            List<Long> insertedIds, long change, List<Defaults> defaults, boolean areDefaultsCut, Json triggers,
+            String requestId) {
+        @Override
+        public String toString() {
+            return "WriteResult(change " + change + ", " + insertedIds.size() + " new records)";
+        }
+    }
+
+    /** The values that the server added to one new record. */
+    public record Defaults(String collection, long id, Map<String, Object> record) {
+        @Override
+        public String toString() {
+            return "Defaults(" + record.size() + " fields)";
+        }
+    }
+
+    /**
+     * What a write would do.
+     *
+     * @param more the number of records that are not in the list
+     * @param triggers the triggers that ran, or null
+     * @param requestId finds the call in the log of the server
+     */
+    public record DryRunResult(List<RecordChange> records, long more, Json triggers, String requestId) {
+        @Override
+        public String toString() {
+            return "DryRunResult(" + records.size() + " records, " + more + " more)";
+        }
+    }
+
+    /**
+     * A record at one time. Its values have the classes of {@link Result}.
+     *
+     * @param record null when there was no record, and when isPurged is true
+     * @param isPurged true when somebody removed the values for ever
+     */
+    public record State(Map<String, Object> record, boolean isPurged) {
+        static final State NONE = new State(null, false);
+
+        @Override
+        public String toString() {
+            return "State(" + (record == null ? 0 : record.size()) + " fields, purged: " + isPurged + ")";
+        }
+    }
+
+    /**
+     * A record before and after a change.
+     *
+     * @param id is empty only for a new record in a dry run, when the role of the token must not know the next id
+     */
+    public record RecordChange(String collection, OptionalLong id, State before, State after) {
+        @Override
+        public String toString() {
+            return "RecordChange(" + (id.isPresent() ? id.getAsLong() : "new") + ")";
+        }
+    }
+
+    /**
+     * Selects a part of the history. 0 and an empty text mean "not given".
+     *
+     * @param collection with id, selects the changes of one record
+     * @param change selects the records of one change
+     * @param before selects changes before this number
+     * @param limit the most entries
+     */
+    public record HistoryRequest(String collection, long id, long change, long before, int limit) {
+        public HistoryRequest {
+            Objects.requireNonNull(collection, "collection");
+        }
+
+        /** The last changes. */
+        public static HistoryRequest latest(int limit) {
+            return new HistoryRequest("", 0, 0, 0, limit);
+        }
+
+        /** The changes of one record. */
+        public static HistoryRequest ofRecord(String collection, long id) {
+            return new HistoryRequest(collection, id, 0, 0, 0);
+        }
+
+        /** The records of one change. */
+        public static HistoryRequest ofChange(long change) {
+            return new HistoryRequest("", 0, change, 0, 0);
+        }
+    }
+
+    /**
+     * A part of the history, with the newest change first.
+     *
+     * @param records the records of one change, when the request selected a change
+     * @param more the number of entries that are not in the answer
+     * @param requestId finds the call in the log of the server
+     */
+    public record History(List<HistoryEntry> changes, List<RecordChange> records, long more, String requestId) {
+        @Override
+        public String toString() {
+            return "History(" + changes.size() + " changes, " + records.size() + " records)";
+        }
+    }
+
+    /**
+     * One change.
+     *
+     * @param undoes the change that this one takes back, or 0
+     * @param records the number of records that changed
+     * @param isSchema true when the change is one of the structure
+     * @param before the record before, only in the changes of one record
+     * @param after the record after, only in the changes of one record
+     */
+    public record HistoryEntry(
+            long change, Instant at, String by, String reason, long undoes, long records, boolean isSchema,
+            State before, State after) {
+        @Override
+        public String toString() {
+            return "HistoryEntry(" + change + ")";
+        }
+    }
+
+    /** A field of the type file in a record. */
+    public record FilePlace(String collection, long id, String field) {}
+
+    /**
+     * A file to save.
+     *
+     * @param type the media type. Empty means that the server takes it from the name
+     */
+    public record NewFile(String name, String type, byte[] content) {
+        public NewFile {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(content, "content");
+        }
+
+        @Override
+        public String toString() {
+            return "NewFile(" + content.length + " bytes)";
+        }
+    }
+
+    /**
+     * A file from the database. Its name and content come from the person who saved it, so do not make a path
+     * from the name.
+     *
+     * @param requestId finds the call in the log of the server
+     */
+    public record StoredFile(String name, byte[] content, String requestId) {
+        @Override
+        public String toString() {
+            return "StoredFile(" + content.length + " bytes)";
+        }
+    }
+
+    /** Describes a file in the result of a query. */
+    public record FileInfo(String name, String type, long size) {
+        @Override
+        public String toString() {
+            return "FileInfo(" + size + " bytes)";
+        }
+    }
+
+    /**
+     * A complete copy of the database on the server.
+     *
+     * @param requestId finds the call in the log of the server
+     */
+    public record Backup(String file, long records, String requestId) {
+        @Override
+        public String toString() {
+            return "Backup(" + records + " records)";
+        }
+    }
+
+    /** Map.copyOf refuses null values, and a record can have them. */
+    private static Map<String, Object> copy(Map<String, ?> map) {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(map));
+    }
+}

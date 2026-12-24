@@ -1,0 +1,231 @@
+# Guide for the Java client
+
+The client talks to `lobster serve`. It uses only the Java library.
+
+**There is no release yet.** The names can change until then. The client needs a server that has version 1 of the
+[API](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/api/README.md).
+An answer of an older server is an error. The versions in the tests are in [COMPATIBILITY.md](../COMPATIBILITY.md).
+
+## Java version
+
+The client needs Java 17 or later. It uses the TLS of the JDK, so the security fixes of the JDK protect it too. Earlier
+patches have known defects there. Run your program with 17.0.21, 21.0.13, 25.0.5 or 27.0.1, or a later patch of one of
+them:
+
+```bash
+java -version
+```
+
+## Query
+
+Make a token with the role `read`, see
+[Tokens](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#tokens). Your program needs it in the
+variable `LOBSTER_TOKEN`, from your store for secrets. The client does not read the variable by itself.
+
+The examples work with the demo shop. `lobster demo shop.lobster` makes it, and the
+[page about the server](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#start) tells how to start
+a server with it.
+
+The three examples on this page are the inside of a method. The package of the client is
+`io.github.alexandertyagunov.lobsterdb`. The types for data, such as `Result`, are in its class `Types`.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    Result result = db.query("products | where price > $least | sort -price | select name, price",
+            Map.of("least", new BigDecimal("5.00")));
+    for (List<Object> row : result.rows()) {
+        System.out.println(row.get(0) + " " + row.get(1));
+    }
+}
+```
+
+The example prints the name and the price of each product that costs more than 5.00. The end of the `try` block closes
+the client, also after an error. An answer has all of its data in memory, so there is nothing else to close.
+
+- Give each value as a parameter, and never put one into the text. The server reads the query first and then uses the
+  value, so a value cannot change the query.
+- `result.records()` gives maps from the name of a column to its value.
+- `result.stats().truncated()` is true when there are more rows than the limit. `maxRows` of a `Query` sets the limit.
+- `zone` of a `Query` sets its time zone, such as `Europe/Berlin`.
+- `result.requestId()` finds the call in the log of the server.
+
+## Values
+
+| LobsterDB | In a result or a record | As a parameter |
+| --- | --- | --- |
+| `string`, `choice` | `String` | `String`, or `Param.choice("new")` |
+| `bool` | `Boolean` | `Boolean` |
+| `int` | `Long` | each integer type of Java |
+| `float` | `Double` | `Double` |
+| `decimal` | `BigDecimal` | `BigDecimal` |
+| `money EUR` | `BigDecimal`. The currency is in `result.types()` | `Param.money("EUR", amount)` |
+| `link customers` | `Long`, the id | `Param.link("customers", id)` |
+| `date` | `LocalDate` | `LocalDate` |
+| `timestamp` | `Instant` | `Instant` |
+| `appointment` | `Appointment` | `Appointment` |
+| `file` | `FileInfo`. In a write, it is `NewFile` | not possible |
+| `json` | `Json` | not possible |
+| null | `null` | `null` |
+
+`BigDecimal` and `Long` keep each digit. A `double` does not, so do not use it for money. `equals` of `BigDecimal` sees
+a difference between `24.5` and `24.50`, so compare amounts with `compareTo`.
+
+For `in $name`, give a `List`. `Map.of` does not accept `null`, so use a `HashMap` for a record with a field that has no
+value.
+
+A `Json` value is the text that the database has. An object in it can have a name two times, and the client does not
+change this. Many programs that read JSON then use only the last value.
+
+## Write
+
+All changes of one call are saved, or none. This needs a token with the role `write`.
+
+**Warning: this example changes product 1 and deletes item 1.** Try it with the demo shop.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    // Warning: this changes product 1 and deletes item 1. Try it with the demo shop.
+    BigDecimal price = new BigDecimal("24.50");
+    List<Change> changes = List.of(
+            Change.insert("products", Map.of("name", "Lamp", "price", price)),
+            Change.update("products", 1, Map.of("price", price)),
+            Change.delete("items", 1));
+    System.out.println(db.dryRun(changes).records().size());
+    System.out.println(db.write(changes, "new prices").insertedIds().size());
+} catch (LobsterException.UnknownOutcome e) {
+    System.err.println("The changes can be saved or not. Look before you send them again.");
+    System.exit(1);
+}
+```
+
+`dryRun` checks the changes, saves nothing and shows each record before and after. For a new record, `id()` in this
+answer can be empty, because the server does not tell each token the next id. The text `new prices` is in the
+[history](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#history-and-undo), so that others see why.
+
+`Change.undo` takes back an earlier change. `Change.operation` sends each other operation of the
+[server](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#writes), such as `create_collection`.
+
+### When the answer is lost
+
+After `UnknownOutcome`, the changes can be saved or not. The client never sends a write again. Look for something that
+only this write has, such as the number of an order. Send the changes again only when it is not there.
+
+This error has no cause, and it is not a `Timeout` or a `Connection`. So a helper that repeats after one of them does
+not repeat the write.
+
+A defect of the client after it sent a write also ends with `UnknownOutcome`. Only an `OutOfMemoryError` passes through
+as it is, because the program must see it. After a write, handle it like `UnknownOutcome`.
+
+## Files
+
+**This example works only one time with each database**, because it makes the collection `documents` first. It needs a
+token with the role `write`. It saves a record with a file, reads the file again and writes it to `bill.txt`, which must
+not exist.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    // This makes the collection documents, so it works one time with a database.
+    var fields = List.of(Map.of("name", "title", "type", "string"), Map.of("name", "scan", "type", "file"));
+    Change documents = Change.operation("create_collection",
+            Map.of("collection", "documents", "fields", fields));
+    NewFile scan = new NewFile("march.txt", "", "24.50 EUR\n".getBytes(StandardCharsets.UTF_8));
+    Change bill = Change.insert("documents", Map.of("title", "Bill of March", "scan", scan));
+    long id = db.write(List.of(documents, bill)).insertedIds().get(0);
+    StoredFile file = db.downloadFile(new FilePlace("documents", id, "scan"));
+    // CREATE_NEW does not replace a file that exists.
+    Files.write(Path.of("bill.txt"), file.content(), StandardOpenOption.CREATE_NEW);
+}
+```
+
+`downloadFile` returns the bytes and saves nothing. The name in the answer comes from the person who saved the file, so
+do not use it as a path.
+
+`uploadFile` saves a file in a record that exists. It refuses a name that could be a path, and a name with invisible
+characters. The name goes into a header and not into the address, because a proxy can write addresses to its log.
+
+## Errors
+
+Each error is a `LobsterException`, which no method must declare. Its class tells what a program can do:
+
+| Class | Meaning |
+| --- | --- |
+| `Config` | the address, the token or an option is not valid. Nothing was sent |
+| `Request` | the client or the server refused the input. Nothing was saved |
+| `Auth` | the token is not valid, or its role does not permit the call |
+| `Connection` | there is no connection, or it broke. A write was not sent |
+| `Timeout` | there was no answer in time, or the thread was interrupted. No write was saved |
+| `Busy` | the server has no place for the call now. Nothing was saved |
+| `Server` | the server failed. After a write, this is only a full disk, and nothing was saved |
+| `Protocol` | the answer is not one of this API, or it is too large |
+| `UnknownOutcome` | a write was sent, and there is no clear answer. **It can be saved** |
+
+- `code()` is the reason for programs, such as `not_unique`. Two codes come from the client. `repeated_name` is for an
+  answer with an object that has a name two times, because two programs can read it in two ways. `request_check_failed`
+  is for an answer that has no proof that it is for this request, see [Connection](#connection).
+- `requestId()` finds the call in the log of the server.
+- `position()` is the number of the wrong change. `start()` and `end()` mark the wrong part of the query.
+- The text of an error has no value, no token and no address.
+- `serverMessage()` and `serverHint()` return the text of the server. It can have names of collections, fields and
+  choices, and names from your request. Do not log it, and do not show it to other people.
+
+After a write, only an answer of the server itself with a code tells that nothing was saved. Each other answer, such as
+a `503` of a proxy, is `UnknownOutcome`.
+
+`toString` of each type of this client shows only a summary, also inside a record of your own. The lists and maps that
+you take out of a result, such as `rows()`, print their values. A library that writes the parts of an object as JSON or
+reads them by reflection shows the values too.
+
+## Connection
+
+- `http://` works only for this computer: `127.0.0.1` or `[::1]`. For each other server, use `https://`.
+- The client connects to `localhost` as `127.0.0.1`, never `::1`.
+- Use plain `http` only on the same computer, and start the server before the client. On a computer that other people
+  use, don't leave a client running while the server is stopped.
+- The client always checks the certificate, and no option turns this off. For a certificate of your own authority, give
+  the certificate of the authority to `rootCertificates` of `Client.builder`. The client then trusts only this one, and
+  not those of the JVM.
+- It follows no redirect. It uses no proxy, also when a setting of the JVM such as `https.proxyHost` names one.
+- Many threads can share one `Client`. Make one for the life of the program, and close it at the end.
+- An interruption of a thread stops its call, and the thread stays interrupted.
+
+Each request has a new random value in the header `Lobster-Request-Check`, and the server sends it back. The client
+refuses an answer without this value, because it can belong to another request. It repeats a read one time on a new
+connection. An older server does not send the value, so the client does not work with it. The value does not show who
+the server is. The certificate of `https` does that.
+
+The client uses a connection again. With `reuseConnections(false)` of `Client.builder`, each request gets a new
+connection. This is slower.
+
+`health` tells if the server runs, and `ready` if it can answer queries. They do not send the token.
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Time for a connection, and again for its TLS handshake | 5 s, or `connectTimeout` |
+| Time for a call with its repetitions | 40 s, or `timeout` |
+| Time for a call with a file | 150 s, or `timeout` |
+| Connections | 64 |
+| Size of a request | 4 MiB |
+| Size of a file | 25 MiB |
+| Size of an answer | 17 MiB, with 100,000 rows and 4,000,000 values |
+| Parameters of a query | 1,000 |
+| Values in the list of a parameter | 10,000 |
+| Lists and objects inside of each other, in a request | 64 levels |
+
+The client repeats a read at most two times: after a broken connection, and after the status 429 or 503 when the answer
+has the header `Retry-After`. It waits for the time in this header, at most 10 s, and never longer than the time of the
+call. The reads are `describe`, `query`, `history`, `downloadFile`, `health` and `ready`. A busy server is an answer for
+`ready`, so this call does not wait for it. The client repeats no write, no backup and no `dryRun`.
+
+## Tests
+
+```bash
+scripts/check.sh "$JAVA_HOME" /path/to/lobster
+```
+
+The first argument is the folder of a JDK, and the second is the program `lobster`. The script downloads nothing. It
+compiles the client, runs all tests, and fails when a test did not run.
+
+The three examples come from [src/example/java](../src/example/java). A test runs them against a server with the demo
+shop, and another one compares them with this page.

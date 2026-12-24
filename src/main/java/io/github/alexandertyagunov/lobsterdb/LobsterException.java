@@ -1,0 +1,268 @@
+package io.github.alexandertyagunov.lobsterdb;
+
+import java.util.StringJoiner;
+
+/**
+ * Each error of the client. A subclass tells what a program can do about it.
+ *
+ * <p>The message has the operation, the status, the code and a fixed reason of this package. It never has a
+ * value, a token, an address or a text of the server. There is no cause, because the text of an exception of
+ * the Java library can have a part of an answer or of a certificate.
+ *
+ * <p>The names can change until the first release.
+ */
+public abstract sealed class LobsterException extends RuntimeException {
+    private static final long serialVersionUID = 1;
+
+    private final String operation;
+    private final int status;
+    private final String code;
+    private final String requestId;
+    private final String reason;
+    // Serialization must not copy the text of the server to a file or to another computer.
+    private transient ServerText details = ServerText.NONE;
+
+    /** Text of the server, which can have data. */
+    record ServerText(String message, String hint, int start, int end, int position) {
+        static final ServerText NONE = new ServerText("", "", -1, -1, 0);
+
+        @Override
+        public String toString() {
+            return "ServerText";
+        }
+    }
+
+    /** What an answer tells about an error. The code and the ID are empty when the API did not send them. */
+    record Facts(String operation, int status, String code, String requestId, ServerText text) {
+        static Facts of(String operation) {
+            return new Facts(operation, 0, "", "", ServerText.NONE);
+        }
+
+        @Override
+        public String toString() {
+            return "Facts";
+        }
+    }
+
+    private LobsterException(Facts facts, String reason) {
+        super(text(facts, reason));
+        operation = facts.operation;
+        status = facts.status;
+        code = facts.code;
+        requestId = facts.requestId;
+        this.reason = reason;
+        details = facts.text;
+    }
+
+    private static String text(Facts facts, String reason) {
+        StringJoiner text = new StringJoiner(": ");
+        if (!facts.operation.isEmpty()) {
+            text.add(facts.operation);
+        }
+        if (facts.status != 0) {
+            text.add("status " + facts.status);
+        }
+        if (!facts.code.isEmpty()) {
+            text.add(facts.code);
+        }
+        if (!reason.isEmpty()) {
+            text.add(reason);
+        }
+        return text.toString();
+    }
+
+    /** The call, such as "query". It is empty when nothing was sent. */
+    public String operation() {
+        return operation;
+    }
+
+    /** The HTTP status, or 0 without an answer. */
+    public int status() {
+        return status;
+    }
+
+    /**
+     * The reason for programs, such as "not_unique". It is empty when the answer does not come from the API. The
+     * server can have codes that are not in its documentation yet. Two codes come from the client: "repeated_name"
+     * for an answer with an object that has a name twice, and "request_check_failed" for an answer that has no proof
+     * that it is for this request.
+     */
+    public String code() {
+        return code;
+    }
+
+    /** Finds the call in the log of the server. It can be empty. */
+    public String requestId() {
+        return requestId;
+    }
+
+    /**
+     * The text of the server. It can have names of collections, fields and choices, and names from the
+     * request. Do not log it or show it to other persons.
+     */
+    public String serverMessage() {
+        return text().message;
+    }
+
+    /** How to correct the input. It can have names, as {@link #serverMessage()}. */
+    public String serverHint() {
+        return text().hint;
+    }
+
+    /** The index in the text of the query where the wrong part starts, or -1. */
+    public int start() {
+        return text().start;
+    }
+
+    /** The index in the text of the query after the wrong part, or -1. */
+    public int end() {
+        return text().end;
+    }
+
+    /**
+     * The number of the change that is the reason, starting with 1. It is 0 when no single change is.
+     */
+    public int position() {
+        return text().position;
+    }
+
+    private ServerText text() {
+        // It is null after serialization.
+        return details == null ? ServerText.NONE : details;
+    }
+
+    /** The server counts bytes of UTF-8. Java counts chars. */
+    LobsterException locateIn(String query) {
+        ServerText text = text();
+        if (text.start >= 0) {
+            details = new ServerText(
+                    text.message, text.hint, charIndex(query, text.start), charIndex(query, text.end),
+                    text.position);
+        }
+        return this;
+    }
+
+    private static int charIndex(String text, int bytes) {
+        int index = 0;
+        while (index < text.length() && bytes > 0) {
+            int c = text.codePointAt(index);
+            bytes -= c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+            index += Character.charCount(c);
+        }
+        return index;
+    }
+
+    /** The error for a write that was sent, with the same facts and reason. */
+    UnknownOutcome asUnknownOutcome() {
+        if (this instanceof UnknownOutcome unknown) {
+            return unknown;
+        }
+        return new UnknownOutcome(new Facts(operation, status, code, requestId, text()), reason);
+    }
+
+    static Request refuse(String reason) {
+        return new Request(Facts.of(""), reason);
+    }
+
+    /** Two programs can read such an answer in two ways, so the client does not use any part of it. */
+    static Protocol repeatedName(Facts facts) {
+        return new Protocol(new Facts(facts.operation, facts.status, "repeated_name", facts.requestId, ServerText.NONE),
+                "an object in the answer has a name twice");
+    }
+
+    /** The answer can be for another request, so the error has no part of it. */
+    static Protocol wrongCheck(String operation) {
+        return new Protocol(new Facts(operation, 0, "request_check_failed", "", ServerText.NONE),
+                "the answer has no proof that it is for this request. This needs a server that "
+                        + "sends the header " + Transport.CHECK + " back");
+    }
+
+    static Protocol notLobster(String operation) {
+        return new Protocol(Facts.of(operation), "the answer is not one of a LobsterDB server");
+    }
+
+    /** An option, the address or the token is not valid. */
+    public static final class Config extends LobsterException {
+        private static final long serialVersionUID = 1;
+
+        Config(String reason) {
+            super(Facts.of(""), reason);
+        }
+    }
+
+    /** There is no connection, or it broke. A write was not sent. */
+    public static final class Connection extends LobsterException {
+        private static final long serialVersionUID = 1;
+
+        Connection(String operation, String reason) {
+            super(Facts.of(operation), reason);
+        }
+    }
+
+    /** There was no answer in time, or the thread of the caller was interrupted. No write was saved. */
+    public static final class Timeout extends LobsterException {
+        private static final long serialVersionUID = 1;
+
+        Timeout(Facts facts, String reason) {
+            super(facts, reason);
+        }
+    }
+
+    /** The server does not accept the token, or its role does not permit the call. */
+    public static final class Auth extends LobsterException {
+        private static final long serialVersionUID = 1;
+
+        Auth(Facts facts, String reason) {
+            super(facts, reason);
+        }
+    }
+
+    /** The client or the server refused the input. Nothing was saved. */
+    public static final class Request extends LobsterException {
+        private static final long serialVersionUID = 1;
+
+        Request(Facts facts, String reason) {
+            super(facts, reason);
+        }
+    }
+
+    /** The server has no place for the call now. Nothing was saved. */
+    public static final class Busy extends LobsterException {
+        private static final long serialVersionUID = 1;
+
+        Busy(Facts facts, String reason) {
+            super(facts, reason);
+        }
+    }
+
+    /** The server failed. After a write, this is only a full disk, and nothing was saved. */
+    public static final class Server extends LobsterException {
+        private static final long serialVersionUID = 1;
+
+        Server(Facts facts, String reason) {
+            super(facts, reason);
+        }
+    }
+
+    /** The answer is not one of a LobsterDB server, or it is too large. */
+    public static final class Protocol extends LobsterException {
+        private static final long serialVersionUID = 1;
+
+        Protocol(Facts facts, String reason) {
+            super(facts, reason);
+        }
+    }
+
+    /**
+     * A write was sent, but there is no clear answer. It can be saved. Look at the data before you send it
+     * again. This is not a {@link Timeout} or a {@link Connection}, so a program that repeats after those does
+     * not repeat a write.
+     */
+    public static final class UnknownOutcome extends LobsterException {
+        private static final long serialVersionUID = 1;
+
+        UnknownOutcome(Facts facts, String reason) {
+            super(facts, reason);
+        }
+    }
+}

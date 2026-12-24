@@ -1,0 +1,359 @@
+package io.github.alexandertyagunov.lobsterdb;
+
+import static io.github.alexandertyagunov.lobsterdb.Tests.TOKEN;
+import static io.github.alexandertyagunov.lobsterdb.Tests.equal;
+import static io.github.alexandertyagunov.lobsterdb.Tests.isTrue;
+
+import io.github.alexandertyagunov.lobsterdb.Cases.Got;
+import io.github.alexandertyagunov.lobsterdb.Cases.Num;
+import io.github.alexandertyagunov.lobsterdb.ServerTest.RealServer;
+import io.github.alexandertyagunov.lobsterdb.Tests.Test;
+import io.github.alexandertyagunov.lobsterdb.Types.Change;
+import io.github.alexandertyagunov.lobsterdb.Types.FilePlace;
+import io.github.alexandertyagunov.lobsterdb.Types.HistoryRequest;
+import io.github.alexandertyagunov.lobsterdb.Types.NewFile;
+import io.github.alexandertyagunov.lobsterdb.Types.Query;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.stream.Stream;
+
+/** Runs the cases that LobsterDB has for each client, and compares the client with openapi.yaml. */
+final class ConformanceTest {
+    private static final Path FOLDER = Path.of("conformance");
+
+    private ConformanceTest() {}
+
+    /** Finds a changed, missing or new file in the copy. */
+    @Test
+    static void bld06_FilesOfTheCopy() throws Exception {
+        List<String> lines = Files.readAllLines(FOLDER.resolve("SOURCE"));
+        isTrue("complete commit", lines.get(0).matches("commit [0-9a-f]{64}"));
+        Set<String> want = new TreeSet<>(Set.of("SOURCE"));
+        for (String line : lines.subList(1, lines.size())) {
+            String[] parts = line.split("  ", 2);
+            want.add(parts[1]);
+            byte[] content = Files.readAllBytes(FOLDER.resolve(parts[1]));
+            equal(parts[1], parts[0],
+                    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)));
+        }
+        Set<String> got = new TreeSet<>();
+        try (Stream<Path> all = Files.walk(FOLDER)) {
+            all.filter(Files::isRegularFile).forEach(file -> got.add(FOLDER.relativize(file).toString()));
+        }
+        equal("files", want, got);
+    }
+
+    /** A server with the data of setup.json, and a client for each of its tokens. */
+    private static final class CaseServer implements AutoCloseable {
+        private final RealServer server;
+        private final Map<String, String> tokens = new HashMap<>();
+        private final Map<String, Client> clients = new HashMap<>();
+
+        /** Starts a server. More is the text of a list with more changes, or an empty text. */
+        CaseServer(List<?> options, String more) throws Exception {
+            Cases.Json json = Cases.open("setup.json");
+            Map<String, Object> setup = Cases.file(json, Set.of("options", "changes", "tokens"));
+            List<String> all = new ArrayList<>();
+            Stream.concat(Cases.list(setup.get("options")).stream(), options.stream())
+                    .forEach(option -> all.add((String) option));
+            server = RealServer.withoutBackups(all);
+            tokens.put("owner", server.token("owner", "admin"));
+            String changes = json.source(setup.get("changes"));
+            String body = "{\"changes\":" + changes.substring(0, changes.lastIndexOf(']'))
+                    + (more.isEmpty() ? "]" : "," + more.substring(1)) + "}";
+            Got got = send(json, Map.of("path", "/v1/write", "token", "owner", "parts", List.of(body),
+                    "headers", List.of(List.of("Content-Type", "application/json"))));
+            equal("setup: " + got.body(), 200, got.status());
+            for (Map.Entry<String, Object> token : Cases.object(setup.get("tokens")).entrySet()) {
+                String text = server.token(token.getKey(), (String) token.getValue());
+                tokens.put(token.getKey(), text);
+                clients.put(token.getKey(), new Client("http://127.0.0.1:" + server.port, text));
+            }
+        }
+
+        Got send(Cases.Json json, Map<String, Object> one) throws Exception {
+            return Cases.send(server.port, tokens, json, one);
+        }
+
+        @Override
+        public void close() {
+            clients.values().forEach(Client::close);
+            server.close();
+        }
+    }
+
+    /**
+     * Sends each case as the file has it. A second server gets the same cases from the methods of the client, as far as
+     * they can make the request.
+     */
+    @Test
+    static void server_Conformance() throws Exception {
+        List<String> names;
+        try (Stream<Path> all = Files.list(Cases.FOLDER)) {
+            names = all.map(file -> file.getFileName().toString())
+                    .filter(name -> name.endsWith(".json") && !name.equals("setup.json")).sorted().toList();
+        }
+        isTrue("files with cases", !names.isEmpty());
+        List<String> failed = new ArrayList<>();
+        int found = 0;
+        int byClient = 0;
+        for (String name : names) {
+            Cases.Json json = Cases.open(name);
+            Map<String, Object> file = Cases.file(json, Set.of("cases", "options", "other"));
+            List<?> options = Cases.list(file.get("options"));
+            Map<String, Got> earlier = new HashMap<>();
+            try (CaseServer server = new CaseServer(options, "");
+                    CaseServer second = new CaseServer(options, "");
+                    CaseServer other = file.get("other") == null ? null
+                            : new CaseServer(options, json.source(file.get("other")))) {
+                for (Object item : Cases.list(file.get("cases"))) {
+                    Map<String, Object> one = Cases.object(item);
+                    Map<String, Object> want = Cases.object(one.get("answer"));
+                    int times = one.get("times") instanceof Num number ? Integer.parseInt(number.text()) : 1;
+                    Got got = server.send(json, one);
+                    for (int i = 1; i < times; i++) {
+                        got = server.send(json, one);
+                    }
+                    List<String> wrong = Cases.problems(want, got);
+                    Got same = Cases.withoutId(one, got.stable());
+                    if (want.get("same_as") != null && !same.equals(earlier.get((String) want.get("same_as")))) {
+                        wrong.add("it is not the same as " + want.get("same_as"));
+                    }
+                    if (other != null && !other.send(json, one).stable().equals(got.stable())) {
+                        wrong.add("hidden data changes the answer");
+                    }
+                    Asked asked = times > 1 ? null : ask(second, one);
+                    if (asked == null) {
+                        second.send(json, one);
+                    } else {
+                        byClient++;
+                        wrong.addAll(asked.problems(want));
+                    }
+                    isTrue("two cases have the name " + one.get("name"),
+                            earlier.put((String) one.get("name"), same) == null);
+                    found++;
+                    if (!wrong.isEmpty()) {
+                        failed.add(name + ", " + one.get("name") + ": " + wrong + "\n" + got.status() + " "
+                                + got.body());
+                    }
+                }
+            }
+        }
+        System.out.printf("conformance cases: %d found, %d run, %d passed, %d of them also with the methods of the "
+                + "client%n", found, found, found - failed.size(), byClient);
+        isTrue(String.join("\n", failed), failed.isEmpty());
+    }
+
+    /** What the client made of an answer: the number of rows, or an error. */
+    private record Asked(int rows, LobsterException error) {
+        List<String> problems(Map<String, Object> want) {
+            int status = Integer.parseInt(((Num) want.get("status")).text());
+            if (status == 200) {
+                Object body = want.get("has") == null ? want.get("json") : want.get("has");
+                Object list = body instanceof Map<?, ?> object ? object.get("rows") : null;
+                if (error != null) {
+                    return List.of("the client failed: " + error);
+                }
+                return list instanceof List<?> items && items.size() != rows
+                        ? List.of("the client has " + rows + " rows") : List.of();
+            }
+            boolean isRight = error != null && error.getClass() == kind(status) && error.status() == status
+                    && (want.get("code") == null || want.get("code").equals(error.code()));
+            return isRight ? List.of() : List.of("the client has the error " + error);
+        }
+
+        private static Class<?> kind(int status) {
+            return switch (status) {
+                case 401, 403 -> LobsterException.Auth.class;
+                case 408 -> LobsterException.Timeout.class;
+                case 429, 503 -> LobsterException.Busy.class;
+                default -> status >= 500 ? LobsterException.Server.class : LobsterException.Request.class;
+            };
+        }
+    }
+
+    private interface Request {
+        int send();
+    }
+
+    /** Sends a case with the methods of the client. Returns null for a request that they cannot make. */
+    private static Asked ask(CaseServer server, Map<String, Object> one) {
+        Client client = one.get("token") instanceof String token ? server.clients.get(token) : null;
+        Request request = client == null || one.containsKey("raw") ? null : request(client, one);
+        if (request == null) {
+            return null;
+        }
+        try {
+            return new Asked(request.send(), null);
+        } catch (LobsterException e) {
+            return new Asked(0, e);
+        }
+    }
+
+    private static Request request(Client client, Map<String, Object> one) {
+        String[] path = ((String) one.get("path")).split("\\?", 2);
+        String call = one.getOrDefault("method", "POST") + " " + path[0];
+        if (call.endsWith(" /v1/file")) {
+            return fileRequest(client, one, call, path.length < 2 ? "" : path[1]);
+        }
+        if (one.get("parts") != null || one.get("headers") != null) {
+            return null;
+        }
+        Map<String, Object> body = Cases.object(plain(one.get("json")));
+        Set<String> names = body.keySet();
+        if (call.equals("POST /v1/query") && Set.of("query", "params", "max_rows").containsAll(names)) {
+            Map<String, Object> params = Cases.object(body.get("params"));
+            // The client writes the type of a value itself, also for each Double.
+            if (params.values().stream().anyMatch(value -> value instanceof Map || value instanceof Double)) {
+                return null;
+            }
+            int most = ((Long) body.getOrDefault("max_rows", 0L)).intValue();
+            Query query = new Query((String) body.get("query"), params, most, "");
+            return () -> client.query(query).rows().size();
+        } else if (call.equals("POST /v1/write") && Set.of("changes", "dry_run").containsAll(names)) {
+            List<Change> changes = new ArrayList<>();
+            for (Object change : Cases.list(body.get("changes"))) {
+                Map<String, Object> members = Cases.object(change);
+                changes.add(Change.operation((String) members.remove("op"), members));
+            }
+            boolean isDryRun = Boolean.TRUE.equals(body.get("dry_run"));
+            return () -> isDryRun ? client.dryRun(changes).records().size()
+                    : client.write(changes).insertedIds().size();
+        } else if (call.equals("POST /v1/history") && Set.of("limit", "collection", "id").containsAll(names)
+                && !Long.valueOf(0).equals(body.get("limit"))) {
+            HistoryRequest part = new HistoryRequest((String) body.getOrDefault("collection", ""),
+                    Long.parseLong((String) body.getOrDefault("id", "0")), 0, 0,
+                    ((Long) body.getOrDefault("limit", 0L)).intValue());
+            return () -> client.history(part).changes().size();
+        } else if (call.equals("POST /v1/backup")) {
+            return () -> client.backup().file().length();
+        } else if (call.equals("GET /healthz")) {
+            return () -> {
+                client.health();
+                return 0;
+            };
+        }
+        return null;
+    }
+
+    private static Request fileRequest(Client client, Map<String, Object> one, String call, String text) {
+        Map<String, String> query = new HashMap<>();
+        for (String part : text.split("&")) {
+            String[] parts = part.split("=", 2);
+            if (parts.length < 2 || query.put(parts[0], decoded(parts[1])) != null) {
+                return null;
+            }
+        }
+        if (!query.keySet().equals(Set.of("collection", "id", "field")) || !query.get("id").matches("[1-9][0-9]*")) {
+            return null;
+        }
+        FilePlace place = new FilePlace(query.get("collection"), Long.parseLong(query.get("id")), query.get("field"));
+        if (call.startsWith("GET ")) {
+            return one.get("headers") != null ? null : () -> client.downloadFile(place).content().length;
+        }
+        Map<String, String> headers = new HashMap<>();
+        Cases.list(one.get("headers")).forEach(header -> headers.put(
+                (String) Cases.list(header).get(0), (String) Cases.list(header).get(1)));
+        String name = decoded(headers.getOrDefault("Lobster-File-Name", ""));
+        try {
+            Values.checkFileName(name);
+        } catch (LobsterException.Request e) {
+            return null;
+        }
+        NewFile file = new NewFile(name, headers.getOrDefault("Content-Type", ""),
+                ((String) Cases.list(one.get("parts")).get(0)).getBytes(StandardCharsets.UTF_8));
+        return () -> client.uploadFile(place, file) > 0 ? 1 : 0;
+    }
+
+    private static String decoded(String text) {
+        return URLDecoder.decode(text.replace("+", "%2B"), StandardCharsets.UTF_8);
+    }
+
+    /** Makes a value for the client from one of a case. */
+    private static Object plain(Object value) {
+        if (value instanceof Num number) {
+            if (number.text().matches("-?[0-9]{1,18}")) {
+                return Long.valueOf(number.text());
+            }
+            return Double.valueOf(number.text());
+        } else if (value instanceof Map<?, ?> object) {
+            Map<String, Object> plain = new LinkedHashMap<>();
+            object.forEach((name, member) -> plain.put((String) name, plain(member)));
+            return plain;
+        } else if (value instanceof List<?> items) {
+            List<Object> plain = new ArrayList<>();
+            items.forEach(item -> plain.add(plain(item)));
+            return plain;
+        }
+        return value;
+    }
+
+    /**
+     * Makes each call fail with an answer that asks for another try. The client can repeat only the calls that
+     * openapi.yaml marks as x-read.
+     */
+    @Test
+    static void sdk13_OnlyReadsOfTheContractAreRepeated() throws Exception {
+        Map<String, Boolean> isRead = new HashMap<>();
+        String path = "";
+        String method = "";
+        for (String line : Files.readAllLines(FOLDER.resolve("openapi.yaml"))) {
+            if (line.matches(" {2}/.*:")) {
+                path = line.strip().replace(":", "");
+            } else if (line.matches(" {4}[a-z]+:")) {
+                method = line.strip().replace(":", "").toUpperCase(Locale.ROOT);
+            } else if (line.startsWith("      x-read: ")) {
+                isRead.put(method + " " + path, line.endsWith(" true"));
+            }
+        }
+        equal("calls with x-read", 14, isRead.size());
+        Queue<String> sent = new ConcurrentLinkedQueue<>();
+        String busy = "{\"error\":{\"code\":\"busy\",\"message\":\"a\"}}";
+        FakeServer.Handler handler = (request, out) -> {
+            sent.add(request.method() + " " + request.target().split("\\?")[0]);
+            return FakeServer.write(out, "HTTP/1.1 503 Busy\r\nLobster-Api-Version: 1\r\nRetry-After: 0\r\n"
+                    + "Content-Type: application/json\r\nContent-Length: " + busy.length() + "\r\n\r\n" + busy);
+        };
+        FilePlace place = new FilePlace("a", 1, "b");
+        List<Change> changes = List.of(Change.delete("a", 1));
+        Map<String, Tests.Call> calls = Map.of("describe", Client::describe, "query", client -> client.query("a"),
+                "write", client -> client.write(changes), "dry run", client -> client.dryRun(changes),
+                "history", client -> client.history(HistoryRequest.latest(1)),
+                "upload", client -> client.uploadFile(place, new NewFile("a", "", new byte[1])),
+                "download", client -> client.downloadFile(place), "backup", Client::backup,
+                "health", Client::health, "ready", Client::ready);
+        Set<String> repeated = new TreeSet<>();
+        try (FakeServer fake = new FakeServer(handler); Client client = new Client(fake.address(), TOKEN)) {
+            for (Map.Entry<String, Tests.Call> call : calls.entrySet()) {
+                sent.clear();
+                boolean isBusy = false;
+                try {
+                    call.getValue().run(client);
+                } catch (LobsterException.Busy e) {
+                    isBusy = true;
+                }
+                equal(call.getKey() + " fails", !call.getKey().equals("ready"), isBusy);
+                isTrue(call.getKey() + " is in openapi.yaml", isRead.containsKey(sent.peek()));
+                if (sent.size() > 1) {
+                    isTrue(call.getKey() + " is a read", isRead.get(sent.peek()));
+                    repeated.add(call.getKey());
+                }
+            }
+        }
+        equal("repeated", Set.of("describe", "download", "health", "history", "query"), repeated);
+    }
+}

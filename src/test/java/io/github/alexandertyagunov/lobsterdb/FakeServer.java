@@ -1,0 +1,305 @@
+package io.github.alexandertyagunov.lobsterdb;
+
+import java.io.BufferedInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** A server that sends exactly the bytes of a test. A char of an answer is one byte. */
+final class FakeServer implements AutoCloseable {
+    static final String JSON_HEAD =
+            "HTTP/1.1 200 OK\r\nLobster-Api-Version: 1\r\nContent-Type: application/json\r\n";
+    static final String EMPTY_RESULT =
+            "{\"columns\":[],\"types\":[],\"rows\":[],\"stats\":{\"rows\":0,\"truncated\":false}}";
+    static final String CHECK = "Lobster-Request-Check";
+    static final String SAVED = "{\"committed\":true,\"inserted_ids\":[\"1\"]}";
+
+    /** A request. The names of the headers have small letters. */
+    record Request(String method, String target, Map<String, String> headers, byte[] body) {
+        String text() {
+            return new String(body, StandardCharsets.UTF_8);
+        }
+
+        String header(String name) {
+            return headers.getOrDefault(name, "");
+        }
+    }
+
+    interface Handler {
+        /** Answers a request, and returns true when the connection stays open. */
+        boolean answer(Request request, OutputStream out) throws IOException;
+    }
+
+    /** Opens a port, with or without TLS. */
+    interface Opener {
+        ServerSocket listen(String address, int port) throws Exception;
+    }
+
+    final AtomicInteger connections = new AtomicInteger();
+    final AtomicInteger requests = new AtomicInteger();
+    /** Gets one permit for each connection that ended. */
+    final Semaphore ended = new Semaphore(0);
+    private final ServerSocket listener;
+    private final Set<Socket> open = ConcurrentHashMap.newKeySet();
+    private final Handler handler;
+
+    FakeServer(ServerSocket listener, Handler handler) {
+        this.listener = listener;
+        this.handler = handler;
+        start(this::accept);
+    }
+
+    FakeServer(Handler handler) throws IOException {
+        this(listen("127.0.0.1", 0), handler);
+    }
+
+    /** Answers each request with the same bytes. */
+    static FakeServer sending(String answer) throws IOException {
+        return new FakeServer((request, out) -> write(out, answer));
+    }
+
+    static ServerSocket listen(String address, int port) throws IOException {
+        return new ServerSocket(port, 50, InetAddress.getByName(address));
+    }
+
+    /**
+     * Sends the value of Lobster-Request-Check back with each head, as the server does. A head must come in one piece.
+     */
+    private static final class Echo extends OutputStream {
+        private static final Pattern STATUS = Pattern.compile("HTTP/1\\.1 [0-9]{3}[^\r\n]*\r\n");
+        private final OutputStream out;
+        private String check = "";
+
+        Echo(OutputStream out) {
+            this.out = out;
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            out.write(b);
+        }
+
+        @Override
+        public void write(byte[] bytes, int from, int count) throws IOException {
+            if (!check.isEmpty()) {
+                String text = new String(bytes, from, count, StandardCharsets.ISO_8859_1);
+                String line = "$0" + CHECK + ": " + Matcher.quoteReplacement(check) + "\r\n";
+                out.write(STATUS.matcher(text).replaceAll(line).getBytes(StandardCharsets.ISO_8859_1));
+            } else {
+                out.write(bytes, from, count);
+            }
+        }
+
+        @Override
+        public void flush() throws IOException {
+            out.flush();
+        }
+    }
+
+    /** The stream below, for a test that sends its own value back. */
+    static OutputStream raw(OutputStream out) {
+        return ((Echo) out).out;
+    }
+
+    static boolean write(OutputStream out, String text) throws IOException {
+        out.write(text.getBytes(StandardCharsets.ISO_8859_1));
+        out.flush();
+        return true;
+    }
+
+    private static void start(Runnable task) {
+        Thread thread = new Thread(task, "fake-server");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /** An answer of the API with JSON. */
+    static String json(String text) {
+        return json("", text);
+    }
+
+    static String json(String id, String text) {
+        return answer(200, "application/json", id.isEmpty() ? "" : "Lobster-Request-Id: " + id + "\r\n", text);
+    }
+
+    static String text(String text) {
+        return answer(200, "text/plain; charset=utf-8", "", text);
+    }
+
+    /** An answer of the API. Each of the other headers ends with a new line. */
+    static String answer(int status, String type, String headers, String text) {
+        return "HTTP/1.1 " + status + " Some reason\r\nLobster-Api-Version: 1\r\nContent-Type: " + type + "\r\n"
+                + headers + "Content-Length: " + text.length() + "\r\n\r\n" + text;
+    }
+
+    int port() {
+        return listener.getLocalPort();
+    }
+
+    String address() {
+        return "http://127.0.0.1:" + port();
+    }
+
+    private void accept() {
+        while (true) {
+            Socket socket;
+            try {
+                socket = listener.accept();
+            } catch (IOException e) {
+                return;
+            }
+            connections.incrementAndGet();
+            open.add(socket);
+            start(() -> talk(socket));
+        }
+    }
+
+    private void talk(Socket socket) {
+        try (socket) {
+            InputStream in = new BufferedInputStream(socket.getInputStream());
+            Echo out = new Echo(socket.getOutputStream());
+            boolean isOpen = true;
+            while (isOpen) {
+                Request request = read(in);
+                requests.incrementAndGet();
+                out.check = request.header(CHECK.toLowerCase(Locale.ROOT));
+                isOpen = handler.answer(request, out);
+            }
+        } catch (IOException e) {
+            // The client closed the connection, or it refused the certificate.
+        } finally {
+            open.remove(socket);
+            ended.release();
+        }
+    }
+
+    private static Request read(InputStream in) throws IOException {
+        String[] first = line(in).split(" ");
+        Map<String, String> headers = new HashMap<>();
+        for (String line = line(in); !line.isEmpty(); line = line(in)) {
+            String[] parts = line.split(": ", 2);
+            // Two headers with one name show in the text.
+            if (parts.length < 2) {
+                throw new IOException("not HTTP");
+            }
+            headers.merge(parts[0].toLowerCase(Locale.ROOT), parts[1], (a, b) -> a + " AND " + b);
+        }
+        int length = Integer.parseInt(headers.getOrDefault("content-length", "0"));
+        byte[] body = in.readNBytes(length);
+        if (body.length < length) {
+            throw new EOFException();
+        }
+        return new Request(first[0], first.length < 2 ? "" : first[1], headers, body);
+    }
+
+    private static String line(InputStream in) throws IOException {
+        StringBuilder line = new StringBuilder();
+        for (int b = in.read(); b != '\n'; b = in.read()) {
+            if (b < 0) {
+                throw new EOFException();
+            }
+            line.append((char) b);
+        }
+        return line.substring(0, line.length() - 1);
+    }
+
+    /** Sends each request to another port of this computer and each answer back, both with one text changed. */
+    static final class Relay implements AutoCloseable {
+        private final ServerSocket listener = listen("127.0.0.1", 0);
+
+        Relay(int port, String from, String to) throws IOException {
+            FakeServer.start(() -> {
+                while (true) {
+                    try {
+                        Socket client = listener.accept();
+                        Socket server = new Socket("127.0.0.1", port);
+                        FakeServer.start(() -> copy(client, server, from, to));
+                        FakeServer.start(() -> copy(server, client, from, to));
+                    } catch (IOException e) {
+                        return;
+                    }
+                }
+            });
+        }
+
+        private static void copy(Socket from, Socket to, String text, String other) {
+            byte[] buffer = new byte[1 << 16];
+            try (from; to) {
+                InputStream in = from.getInputStream();
+                for (int n = in.read(buffer); n > 0; n = in.read(buffer)) {
+                    String part = new String(buffer, 0, n, StandardCharsets.ISO_8859_1);
+                    write(to.getOutputStream(), part.replace(text, other));
+                }
+            } catch (IOException e) {
+                // One side closed the connection.
+            }
+        }
+
+        String address() {
+            return "http://127.0.0.1:" + listener.getLocalPort();
+        }
+
+        @Override
+        public void close() throws IOException {
+            listener.close();
+        }
+    }
+
+    /** Two listeners with the same port, on 127.0.0.1 and on ::1. */
+    static List<ServerSocket> listenOnBoth(Opener opener) throws Exception {
+        for (int i = 0; i < 50; i++) {
+            ServerSocket second = opener.listen("::1", 0);
+            try {
+                return List.of(opener.listen("127.0.0.1", second.getLocalPort()), second);
+            } catch (IOException e) {
+                second.close();
+            }
+        }
+        throw new IOException("no port is free on both addresses");
+    }
+
+    /**
+     * Stops and keeps the port, so no other program can answer there. Each connection to it is refused. The port must
+     * belong to a connection for that: macOS does not answer at all for a port that is only bound.
+     */
+    Socket refuse() throws IOException {
+        SocketAddress address = listener.getLocalSocketAddress();
+        stop();
+        Socket holder = new Socket();
+        try (ServerSocket other = listen(listener.getInetAddress().getHostAddress(), 0)) {
+            // The port can have closed connections that the system still remembers.
+            holder.setReuseAddress(true);
+            holder.bind(address);
+            holder.connect(other.getLocalSocketAddress());
+        }
+        return holder;
+    }
+
+    @Override
+    public void close() throws IOException {
+        stop();
+    }
+
+    void stop() throws IOException {
+        listener.close();
+        for (Socket socket : open) {
+            socket.close();
+        }
+    }
+}

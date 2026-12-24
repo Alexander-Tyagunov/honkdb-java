@@ -1,0 +1,379 @@
+package io.github.alexandertyagunov.lobsterdb;
+
+import io.github.alexandertyagunov.lobsterdb.JsonReader.Wrong;
+import io.github.alexandertyagunov.lobsterdb.LobsterException.Facts;
+import io.github.alexandertyagunov.lobsterdb.LobsterException.ServerText;
+import io.github.alexandertyagunov.lobsterdb.Watch.End;
+import io.github.alexandertyagunov.lobsterdb.Wire.Head;
+import java.io.IOException;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+
+/** Sends calls to the one server of a client, and tells what an answer or a broken connection means. */
+final class Transport implements AutoCloseable {
+    static final String JSON = "application/json";
+    static final String BYTES = "application/octet-stream";
+    static final String TEXT = "text/plain";
+
+    private static final int MAX_ERROR = 64 << 10;
+    private static final int MAX_ATTEMPTS = 3;
+    /** The server asks for 5 s. A wrong value must not hold the caller for long. */
+    private static final long MAX_RETRY_AFTER = TimeUnit.SECONDS.toMillis(10);
+    private static final long FIRST_DELAY = 200;
+    private static final long NEVER = -1;
+    /** The client can try one time more, but not on a connection that had another request. */
+    private static final long ON_NEW_CONNECTION = -2;
+    /**
+     * This header has a random value in each request, and the server sends it back. So an answer to another request,
+     * from a server or a proxy with a defect, is found. It does not show who the server is: TLS does that.
+     */
+    static final String CHECK = "Lobster-Request-Check";
+    /** The question if the server is busy, so this answer is not a reason for another try. */
+    static final String READY = "/readyz";
+    private static final String NOT_FROM_API = "the answer does not come from the API of LobsterDB";
+
+    /**
+     * One request, and what the client can do when it fails.
+     *
+     * @param isRead it changes nothing, so a lost answer is not an unknown outcome
+     * @param canRepeat the client can send it again itself
+     * @param isPublic it needs no token
+     */
+    record Call(
+            String operation, String method, String target, byte[] body, String sends, String fileName, String wants,
+            long max, boolean isFile, boolean isRead, boolean canRepeat, boolean isPublic) {
+        @Override
+        public String toString() {
+            return "Call(" + operation + ")";
+        }
+    }
+
+    sealed interface Outcome permits Answer, Failure {}
+
+    record Answer(Head head, byte[] body) implements Outcome {
+        String requestId() {
+            return idOf(head);
+        }
+
+        @Override
+        public String toString() {
+            return "Answer(" + body.length + " bytes)";
+        }
+    }
+
+    /** Another try can help after this time in milliseconds, or ON_NEW_CONNECTION, or NEVER. */
+    record Failure(LobsterException error, long again) implements Outcome {}
+
+    private final Address address;
+    /** Only this function has the token, so no text of an object can show it. */
+    private final Supplier<String> authorization;
+    private final long callLimit;
+    private final long fileLimit;
+    final Connections connections;
+    /** A test can set another one. */
+    SecureRandom random = new SecureRandom();
+
+    Transport(Address address, String token, long callLimit, long fileLimit, Connections connections) {
+        this.address = address;
+        this.authorization = () -> "Authorization: Bearer " + token;
+        this.callLimit = callLimit;
+        this.fileLimit = fileLimit;
+        this.connections = connections;
+    }
+
+    @Override
+    public void close() {
+        connections.close();
+    }
+
+    @Override
+    public String toString() {
+        return "Transport";
+    }
+
+    /** Sends a call, and sends a read again after an error that can go away. */
+    Answer send(Call call) {
+        try (Watch watch = connections.watch(call.isFile ? fileLimit : callLimit)) {
+            boolean isNew = false;
+            for (int attempt = 1; ; attempt++) {
+                Outcome outcome = once(call, watch, isNew);
+                if (outcome instanceof Answer answer) {
+                    return answer;
+                }
+                Failure failure = (Failure) outcome;
+                boolean isWrong = failure.again == ON_NEW_CONNECTION;
+                if (!call.canRepeat || failure.again == NEVER || isWrong && isNew || attempt == MAX_ATTEMPTS) {
+                    throw failure.error;
+                }
+                isNew |= isWrong;
+                // Many clients of one busy server must not come back at the same moment.
+                long delay = Math.max(failure.again, 0) + ThreadLocalRandom.current().nextLong(FIRST_DELAY << attempt);
+                if (TimeUnit.NANOSECONDS.toMillis(watch.left()) <= delay) {
+                    throw failure.error;
+                }
+                try {
+                    Thread.sleep(delay);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw failure.error;
+                }
+            }
+        }
+    }
+
+    /** Sends a call one time. */
+    private Outcome once(Call call, Watch watch, boolean isNew) {
+        String check = newCheck();
+        byte[] head = head(call, check);
+        final Wire wire;
+        try {
+            wire = connections.take(watch, isNew);
+        } catch (IOException e) {
+            // Nothing was sent, so this is clear also for a write.
+            return lost(call, watch, e);
+        }
+        // From here, the server can have a part of the request.
+        return guarded(call, () -> exchange(call, watch, wire, head, check));
+    }
+
+    private String newCheck() {
+        byte[] value = new byte[16];
+        try {
+            random.nextBytes(value);
+        } catch (RuntimeException e) {
+            throw new LobsterException.Config("the random source of this computer failed, nothing was sent");
+        }
+        return HexFormat.of().formatHex(value);
+    }
+
+    /**
+     * Makes an error of this package from a defect, so a write that was sent never ends with another one. An
+     * OutOfMemoryError passes, because the program must see it.
+     */
+    static Outcome guarded(Call call, Supplier<Outcome> exchange) {
+        try {
+            return exchange.get();
+        } catch (OutOfMemoryError e) {
+            throw e;
+        } catch (RuntimeException | Error e) {
+            return sent(call, new Failure(defect(call.operation, e), NEVER));
+        }
+    }
+
+    /** The error for a defect of the client. The message of a defect can have a value, so only its class is shown. */
+    static LobsterException.Protocol defect(String operation, Throwable error) {
+        return new LobsterException.Protocol(
+                Facts.of(operation), "the client failed with the answer: " + error.getClass().getName());
+    }
+
+    private Outcome exchange(Call call, Watch watch, Wire wire, byte[] head, String check) {
+        try {
+            IOException broken = null;
+            try {
+                wire.send(head, call.body);
+            } catch (IOException e) {
+                // A server that refuses a request can answer and close before it has read all of it.
+                broken = e;
+            }
+            Head answer;
+            try {
+                answer = wire.head();
+            } catch (IOException e) {
+                return sent(call, lost(call, watch, broken == null ? e : broken));
+            }
+            // This comes before each other look at the answer, also at its status.
+            if (!answer.one(CHECK.toLowerCase(Locale.ROOT)).equals(check)) {
+                connections.dropIdle();
+                return sent(call, new Failure(LobsterException.wrongCheck(call.operation), ON_NEW_CONNECTION));
+            }
+            if (answer.status() != 200) {
+                return refused(call, wire, answer);
+            }
+            if (broken != null) {
+                return sent(call, lost(call, watch, broken));
+            }
+            try {
+                return checked(call, answer, wire.body(answer, call.max));
+            } catch (IOException e) {
+                return sent(call, lost(call, watch, e));
+            }
+        } finally {
+            connections.give(wire, watch);
+        }
+    }
+
+    private byte[] head(Call call, String check) {
+        List<String> lines = new ArrayList<>();
+        lines.add(call.method + " " + call.target + " HTTP/1.1");
+        lines.add("Host: " + address.authority());
+        lines.add("User-Agent: lobsterdb-java");
+        lines.add(CHECK + ": " + check);
+        lines.add("Accept: " + call.wants);
+        if (!connections.keepsConnections()) {
+            lines.add("Connection: close");
+        }
+        if (!call.isPublic) {
+            lines.add(authorization.get());
+        }
+        if (!call.sends.isEmpty()) {
+            lines.add("Content-Type: " + call.sends);
+        }
+        if (!call.fileName.isEmpty()) {
+            lines.add("Lobster-File-Name: " + call.fileName);
+        }
+        if (!call.method.equals("GET")) {
+            lines.add("Content-Length: " + call.body.length);
+        }
+        return Wire.bytes(lines);
+    }
+
+    private static Outcome checked(Call call, Head head, byte[] body) {
+        String reason = "";
+        if (!isFromApi(head)) {
+            reason = NOT_FROM_API;
+        } else if (!head.one("content-type").split(";", 2)[0].strip().equalsIgnoreCase(call.wants)) {
+            reason = "the answer has the wrong media type";
+        }
+        return reason.isEmpty() ? new Answer(head, body)
+                : sent(call, new Failure(new LobsterException.Protocol(Facts.of(call.operation), reason), NEVER));
+    }
+
+    /** False for an answer of a proxy, and of the HTTP library of the server. */
+    private static boolean isFromApi(Head head) {
+        return head.one("lobster-api-version").equals("1");
+    }
+
+    /** Returns nothing for a text of another form, because it can come into a log. */
+    private static String idOf(Head head) {
+        String id = head.one("lobster-request-id");
+        return id.matches("[0-9a-f]{32}") ? id : "";
+    }
+
+    /** After a part of a write was sent, a failure is an unknown outcome. */
+    private static Failure sent(Call call, Failure failure) {
+        return call.isRead ? failure : new Failure(failure.error.asUnknownOutcome(), NEVER);
+    }
+
+    /** The error for a call without a complete answer. */
+    private Failure lost(Call call, Watch watch, IOException cause) {
+        Facts facts = Facts.of(call.operation);
+        End end = watch.look();
+        if (end == End.INTERRUPT) {
+            return new Failure(new LobsterException.Timeout(facts, "the thread was interrupted"), NEVER);
+        }
+        // Only the messages of these two classes are from this package. Others can have an address or a part of a
+        // certificate.
+        if (cause instanceof Wire.Refused refused) {
+            return new Failure(new LobsterException.Protocol(facts, refused.getMessage()), NEVER);
+        }
+        if (end == End.TIME) {
+            return new Failure(new LobsterException.Timeout(facts, "there was no answer in time"), NEVER);
+        }
+        if (cause instanceof Connections.Failed failed) {
+            return new Failure(new LobsterException.Connection(
+                    call.operation, failed.getMessage()), failed.canRepeat ? 0 : NEVER);
+        }
+        connections.dropIdle();
+        return new Failure(new LobsterException.Connection(call.operation, "the connection broke"), 0);
+    }
+
+    /** The error for a status other than 200. */
+    private static Failure refused(Call call, Wire wire, Head head) {
+        int status = head.status();
+        Facts facts = new Facts(call.operation, status, "", "", ServerText.NONE);
+        // Below 400 there is no error in the body. After 101, the body is the connection itself, without an end.
+        if (status >= 400 && isFromApi(head)) {
+            facts = new Facts(call.operation, status, "", idOf(head), ServerText.NONE);
+            byte[] body = {};
+            try {
+                body = wire.body(head, MAX_ERROR);
+                facts = withDetails(facts, body);
+            } catch (IOException | Wrong e) {
+                if (JsonReader.hasRepeatedNames(body)) {
+                    return sent(call, new Failure(LobsterException.repeatedName(facts), NEVER));
+                }
+                // Without a code, the error is not one of the API.
+            }
+        }
+        // Only an answer of the API with a code tells that a write saved nothing. A proxy can send each of these
+        // after it passed the request on.
+        boolean hasCode = !facts.code().isEmpty();
+        boolean savedNothing = hasCode && (status < 500 && !facts.code().equals("in_progress")
+                || status == 503 || status == 507);
+        LobsterException error = error(facts, hasCode ? "" : NOT_FROM_API);
+        if (!savedNothing && !call.isRead) {
+            return new Failure(error.asUnknownOutcome(), NEVER);
+        }
+        boolean isBusy = (status == 429 || status == 503) && !call.target.equals(READY);
+        return new Failure(error, isBusy ? retryAfter(head) : NEVER);
+    }
+
+    private static LobsterException error(Facts facts, String reason) {
+        int status = facts.status();
+        if (status == 401 || status == 403) {
+            return new LobsterException.Auth(facts, reason);
+        } else if (status == 408) {
+            return new LobsterException.Timeout(facts, reason);
+        } else if (status == 429 || status == 503) {
+            return new LobsterException.Busy(facts, reason);
+        } else if (status >= 500) {
+            return new LobsterException.Server(facts, reason);
+        } else if (status >= 400) {
+            return new LobsterException.Request(facts, reason);
+        }
+        return new LobsterException.Protocol(facts, reason);
+    }
+
+    /** The time that the server asks for. Without one, the server does not ask for another try. */
+    static long retryAfter(Head head) {
+        String seconds = head.one("retry-after");
+        return seconds.matches("[0-9]{1,5}")
+                ? Math.min(TimeUnit.SECONDS.toMillis(Long.parseLong(seconds)), MAX_RETRY_AFTER) : NEVER;
+    }
+
+    /** Adds the error of the API. Without a code it is not one, and nothing changes. */
+    private static Facts withDetails(Facts facts, byte[] body) {
+        var read = new Object() {
+            String code = "";
+            String message = "";
+            String hint = "";
+            long start = -1;
+            long end = -1;
+            long position;
+        };
+        JsonReader.read(body, JsonReader.MAX_ANSWER_DEPTH, in -> {
+            in.members(Answers.NAMES, outer -> {
+                if (!outer.equals("error")) {
+                    in.skip();
+                    return;
+                }
+                in.members(Answers.NAMES, name -> {
+                    switch (name) {
+                        case "code" -> read.code = in.text();
+                        case "message" -> read.message = in.text();
+                        case "hint" -> read.hint = in.text();
+                        case "start" -> read.start = in.count();
+                        case "end" -> read.end = in.count();
+                        case "position" -> read.position = in.count();
+                        default -> in.skip();
+                    }
+                });
+            });
+            return null;
+        });
+        // The code is in the text of the error, so it has only letters and _.
+        if (!read.code.matches("[a-z_]{1,40}")) {
+            return facts;
+        }
+        boolean hasSpan = read.start >= 0 && read.end >= read.start && read.end <= Client.MAX_REQUEST;
+        ServerText text = new ServerText(read.message, read.hint, hasSpan ? (int) read.start : -1,
+                hasSpan ? (int) read.end : -1, (int) Math.min(read.position, Integer.MAX_VALUE));
+        return new Facts(facts.operation(), facts.status(), read.code, facts.requestId(), text);
+    }
+}
