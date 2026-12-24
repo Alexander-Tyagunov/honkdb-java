@@ -5,6 +5,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -18,6 +19,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -285,10 +287,25 @@ final class FakeServer implements AutoCloseable {
         try (ServerSocket other = listen(listener.getInetAddress().getHostAddress(), 0)) {
             // The port can have closed connections that the system still remembers.
             holder.setReuseAddress(true);
-            holder.bind(address);
+            bind(holder, address);
             holder.connect(other.getLocalSocketAddress());
         }
         return holder;
+    }
+
+    /** Waits for the port. A process that another test just started can hold a copy of the closed listener. */
+    private static void bind(Socket socket, SocketAddress address) throws IOException {
+        for (int i = 0; ; i++) {
+            try {
+                socket.bind(address);
+                return;
+            } catch (BindException e) {
+                if (i == 200) {
+                    throw e;
+                }
+                LockSupport.parkNanos(5_000_000);
+            }
+        }
     }
 
     @Override
