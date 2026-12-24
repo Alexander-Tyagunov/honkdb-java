@@ -227,7 +227,7 @@ public final class Types {
             if (!operation.equals("update") && !operation.equals("delete")) {
                 throw LobsterException.refuse("only an update or a delete can expect values");
             }
-            if (values.isEmpty()) {
+            if (values == null || values.isEmpty()) {
                 throw LobsterException.refuse("expecting needs at least one value");
             }
             Map<String, Object> all = new LinkedHashMap<>(members);
@@ -242,7 +242,8 @@ public final class Types {
 
         /**
          * Any other operation of the server, such as "create_collection", with its members. A member can also
-         * be a {@link List} or a {@link Map}.
+         * be a {@link List} or a {@link Map}. When the members have "expected", it needs at least one value, as in
+         * {@link #expecting}.
          */
         public static Change operation(String operation, Map<String, ?> members) {
             return new Change(operation, members);

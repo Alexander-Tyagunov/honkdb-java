@@ -133,6 +133,15 @@ final class Values {
         }
     }
 
+    /** True for null and for an object without members. */
+    static boolean isEmpty(Object value) {
+        if (value instanceof Json json) {
+            String text = json.text().replaceAll("[ \\t\\r\\n]", "");
+            return text.equals("null") || text.equals("{}");
+        }
+        return value == null || value instanceof Map<?, ?> map && map.isEmpty();
+    }
+
     /** Tells if a value is the number of a record or a change. A caller can give each value to an operation. */
     static boolean isId(Object value) {
         String text = "";

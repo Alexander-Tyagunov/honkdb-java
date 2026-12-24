@@ -15,4 +15,5 @@ The first version of the client, for LobsterDB 0.2.0 or later and version 1 of i
 - The client looks at a waiting connection before each request, and opens a new one when the server has closed it.
 - An answer can have 131 levels of lists and objects.
 - `edit` changes a record without a lost change when several clients write. `Change.expecting` gives a write the old
-  values, and `LobsterException.RecordChanged` tells that they are different now.
+  values, and `LobsterException.RecordChanged` tells that they are different now. An `expected`
+  without a value is an error, also in a `Change.operation`.

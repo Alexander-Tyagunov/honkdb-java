@@ -9,6 +9,7 @@ import io.github.alexandertyagunov.lobsterdb.ServerTest.RealServer;
 import io.github.alexandertyagunov.lobsterdb.Tests.Test;
 import io.github.alexandertyagunov.lobsterdb.Types.Appointment;
 import io.github.alexandertyagunov.lobsterdb.Types.Change;
+import io.github.alexandertyagunov.lobsterdb.Types.Json;
 import io.github.alexandertyagunov.lobsterdb.Types.Query;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
@@ -401,6 +402,41 @@ final class EditServerTest {
             fails(RecordChanged.class, "delete",
                     () -> client.write(List.of(Change.delete("counters", 1).expecting(Map.of("n", 6)))));
             client.write(List.of(Change.delete("counters", 1).expecting(Map.of("n", 5))));
+        }
+    }
+
+    /**
+     * A program can give expected to an operation itself. An empty one would save without a comparison, so the client
+     * refuses it.
+     */
+    @Test
+    static void server_ExpectedOfAnOperation() throws Exception {
+        try (RealServer server = new RealServer(); Client client = server.client("write")) {
+            client.write(List.of(collection("counters", "n", "int", "note", "string"),
+                    Change.insert("counters", Map.of("n", 5))));
+            Map<String, Object> members = new HashMap<>(
+                    Map.of("collection", "counters", "id", 1, "record", Map.of("n", 6)));
+            List<Change> none = List.of(Change.operation("update", members));
+            for (Object expected : EditTest.noExpectedValues()) {
+                members.put("expected", expected);
+                List<Change> changes = List.of(Change.operation("update", members));
+                fails(REQUEST, "expected " + expected, () -> client.write(changes));
+                equal("saved with expected " + expected, 5L, one(client, "counters | agg sum(n)"));
+            }
+            members.put("expected", Map.of("n", 4));
+            List<Change> other = List.of(Change.operation("update", members));
+            fails(RecordChanged.class, "another value", () -> client.write(other));
+            members.put("expected", new Json("{\"n\": null}"));
+            List<Change> empty = List.of(Change.operation("update", members));
+            fails(RecordChanged.class, "null for a value", () -> client.write(empty));
+            Map<String, Object> note = new HashMap<>();
+            note.put("note", null);
+            members.put("expected", note);
+            client.write(List.of(Change.operation("update", members)));
+            members.put("expected", new Json("{\"note\": null}"));
+            client.write(List.of(Change.operation("update", members)));
+            client.write(none);
+            equal("saved", 6L, one(client, "counters | agg sum(n)"));
         }
     }
 }

@@ -147,6 +147,9 @@ When one of them is different now, `write` saves nothing of the call, and the er
 the number of the change. The client does not repeat the write. Read the record again before you decide. `null` is for a
 field without a value.
 
+The client refuses `expecting` without a value, and a `Change.operation` whose `expected` is `null` or empty. It sends
+nothing, and the error is `Request`. To write without a comparison, leave `expected` out.
+
 Without `edit` or `expecting`, the later write replaces the fields that it has.
 
 ## Write

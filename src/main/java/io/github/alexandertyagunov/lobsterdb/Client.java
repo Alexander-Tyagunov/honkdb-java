@@ -296,6 +296,9 @@ public final class Client implements AutoCloseable {
                     throw refuse("the number of a record or a change must be from 1 to 9223372036854775807, "
                             + "without a sign or a zero in front");
                 }
+                if ("expected".equals(name) && Values.isEmpty(value)) {
+                    throw refuse("expected needs at least one value. Without a comparison, leave it out");
+                }
                 written.put(name, value);
             });
             list.add(written);
