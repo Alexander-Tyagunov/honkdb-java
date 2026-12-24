@@ -37,7 +37,8 @@ final class Tests {
 
     private static final List<Class<?>> CLASSES = List.of(
             CheckTest.class, ConformanceTest.class, ConnectionTest.class, ContractTest.class, HttpTest.class,
-            NamesTest.class, ProcessTest.class, SecurityTest.class, ServerTest.class, TlsTest.class, ValuesTest.class);
+            IdsTest.class, NamesTest.class, ProcessTest.class, SecurityTest.class, ServerTest.class, TlsTest.class,
+            ValuesTest.class, WaitingTest.class);
 
     private Tests() {}
 

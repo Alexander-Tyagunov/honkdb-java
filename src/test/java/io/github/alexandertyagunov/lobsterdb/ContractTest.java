@@ -228,7 +228,8 @@ final class ContractTest {
             answer.set("{\"committed\":true,\"inserted_ids\":[\"9\"],\"change\":41,\"defaults\":[{\"record\":" + record
                     + ",\"collection\":\"orders\",\"id\":\"9\"}],\"defaults_complete\":false," + TYPES + "}");
             equal("write",
-                    new WriteResult(List.of(9L), 41, List.of(new Defaults("orders", 9, want)), true, null, ID),
+                    new WriteResult(List.of(OptionalLong.of(9)), 41, List.of(new Defaults("orders", 9, want)), true,
+                            null, ID),
                     client.write(INSERT));
 
             List<RecordChange> changes = List.of(

@@ -205,7 +205,7 @@ final class SecurityTest {
         return List.of(json, state, change, defaults, entry, stats, INSERT.get(0), Param.choice(VALUE),
                 Param.link(VALUE, 1), new Query(VALUE, record, 0, VALUE), new Appointment(LocalDateTime.MIN, VALUE),
                 new Result(List.of(VALUE), List.of(VALUE), List.of(List.of(VALUE)), stats, ID),
-                new WriteResult(List.of(1L), 1, List.of(defaults), false, json, ID),
+                new WriteResult(List.of(OptionalLong.of(1)), 1, List.of(defaults), false, json, ID),
                 new DryRunResult(List.of(change), 0, json, ID), new History(List.of(entry), List.of(change), 0, ID),
                 new NewFile(VALUE, VALUE, bytes), new StoredFile(VALUE, bytes, ID), new FileInfo(VALUE, VALUE, 1),
                 new Backup(VALUE, 1, ID));
@@ -348,10 +348,10 @@ final class SecurityTest {
                 src/main/java/Values.java src/main/java/Watch.java src/main/java/Wire.java
                 src/main/java/module-info.java src/test/java/CheckTest.java src/test/java/ConnectionTest.java
                 src/test/java/ContractTest.java src/test/java/FakeServer.java
-                src/test/java/HttpTest.java src/test/java/NamesTest.java
+                src/test/java/HttpTest.java src/test/java/IdsTest.java src/test/java/NamesTest.java
                 src/test/java/ProcessTest.java src/test/java/SecurityTest.java
                 src/test/java/ServerTest.java src/test/java/Tests.java src/test/java/TlsTest.java
-                src/test/java/ValuesTest.java""".split("\\s+"))), new TreeSet<>(files));
+                src/test/java/ValuesTest.java src/test/java/WaitingTest.java""".split("\\s+"))), new TreeSet<>(files));
         String module = Files.readString(Path.of("src/main/java/module-info.java"));
         isTrue("the module needs another one", !module.contains("requires"));
     }

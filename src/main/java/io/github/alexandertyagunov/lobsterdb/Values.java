@@ -133,6 +133,24 @@ final class Values {
         }
     }
 
+    /** Tells if a value is the number of a record or a change. A caller can give each value to an operation. */
+    static boolean isId(Object value) {
+        String text = "";
+        if (value instanceof String || value instanceof Long || value instanceof Integer || value instanceof Short
+                || value instanceof Byte || value instanceof BigInteger) {
+            text = value.toString();
+        } else if (value instanceof Json json) {
+            text = json.text().strip();
+            boolean isQuoted = text.length() > 2 && text.startsWith("\"") && text.endsWith("\"");
+            text = isQuoted ? text.substring(1, text.length() - 1) : text;
+        }
+        try {
+            return JsonReader.integer(text) > 0;
+        } catch (Wrong e) {
+            return false;
+        }
+    }
+
     private static void quote(StringBuilder out, String text) {
         out.append('"');
         for (int i = 0; i < text.length(); i++) {

@@ -80,7 +80,8 @@ final class Answers {
         }
         List<Function<JsonReader, Object>> readers = new ArrayList<>(width);
         for (String type : read.types) {
-            readers.add(Values.reader(type));
+            // A query can return a parameter of the caller, and this can be a 0 with the type of a link.
+            readers.add(type.startsWith("link ") ? JsonReader::idOrZero : Values.reader(type));
         }
         List<List<Object>> rows = needed(read.rows).array((int) stats.rows(), in -> row(in, readers));
         if (rows.size() != stats.rows()) {
@@ -129,10 +130,15 @@ final class Answers {
         return new Stats(read.plan, read.rows, read.scanned, needed(read.isTruncated), elapsed);
     }
 
-    static WriteResult written(byte[] body, int changes, String requestId) {
+    /**
+     * Reads the answer to a write.
+     *
+     * @param isReplayed the server repeats the answer to an earlier write with the same key
+     */
+    static WriteResult written(byte[] body, int changes, boolean isReplayed, String requestId) {
         var read = new Object() {
             boolean isCommitted;
-            List<Long> ids;
+            List<OptionalLong> ids;
             long change;
             final Records records = new Records();
             JsonReader defaults;
@@ -142,7 +148,7 @@ final class Answers {
         object(body, in -> name -> {
             switch (name) {
                 case "committed" -> read.isCommitted = in.bool();
-                case "inserted_ids" -> read.ids = in.array(changes, JsonReader::id);
+                case "inserted_ids" -> read.ids = in.array(changes, one -> newId(one, isReplayed));
                 case "change" -> read.change = in.count();
                 case "types" -> read.records.types(in);
                 case "defaults" -> read.defaults = in.later();
@@ -151,13 +157,19 @@ final class Answers {
                 default -> in.skip();
             }
         });
-        if (!read.isCommitted) {
+        if (!read.isCommitted || isReplayed && read.defaults != null) {
             throw new Wrong();
         }
         List<Defaults> defaults =
                 read.defaults == null ? List.of() : read.defaults.array(changes, read.records::defaults);
         return new WriteResult(
                 needed(read.ids), read.change, defaults, !read.isComplete, read.triggers, requestId);
+    }
+
+    /** Reads the id of a new record. Only in a repeated answer, 0 stands for an id that the server does not tell. */
+    private static OptionalLong newId(JsonReader in, boolean isReplayed) {
+        long id = isReplayed ? in.idOrZero() : in.id();
+        return id == 0 ? OptionalLong.empty() : OptionalLong.of(id);
     }
 
     /** What a dry run says about itself. Everything else can be wrong without a change of the database. */

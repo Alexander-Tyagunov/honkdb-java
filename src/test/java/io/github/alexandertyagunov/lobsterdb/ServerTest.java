@@ -177,7 +177,7 @@ final class ServerTest {
             var dry = client.dryRun(insert);
             isTrue("dry run", dry.records().size() == 1 && dry.records().get(0).before().record() == null);
             var saved = client.write(insert, "test");
-            equal("new records", List.of(1L), saved.insertedIds());
+            equal("new records", List.of(OptionalLong.of(1)), saved.insertedIds());
             isTrue("change and request ID", saved.change() > 0 && saved.requestId().length() == 32);
 
             Result result = client.query(new Query(

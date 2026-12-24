@@ -220,7 +220,8 @@ public final class Client implements AutoCloseable {
         // The caller can change the list while the call runs.
         List<Change> all = List.copyOf(changes);
         Answer answer = transport.send(post("write", "/v1/write", writeRequest(all, reason), false, false));
-        return written("write", answer.body(), () -> Answers.written(answer.body(), all.size(), answer.requestId()));
+        return written("write", answer.body(),
+                () -> Answers.written(answer.body(), all.size(), answer.isReplayed(), answer.requestId()));
     }
 
     /** Checks the changes and shows what they would do. It saves nothing. */
@@ -244,8 +245,11 @@ public final class Client implements AutoCloseable {
                 if ("op".equals(name)) {
                     throw refuse("a member cannot have the name op");
                 }
-                if (value instanceof Long id && id <= 0 && ("id".equals(name) || "change".equals(name))) {
-                    throw refuse("the number of a record or a change must be more than 0");
+                if (("id".equals(name) || "change".equals(name)) && !Values.isId(value)
+                        || "record".equals(name) && value instanceof Map<?, ?> record && record.get("id") != null
+                        && !Values.isId(record.get("id"))) {
+                    throw refuse("the number of a record or a change must be from 1 to 9223372036854775807, "
+                            + "without a sign or a zero in front");
                 }
                 written.put(name, value);
             });

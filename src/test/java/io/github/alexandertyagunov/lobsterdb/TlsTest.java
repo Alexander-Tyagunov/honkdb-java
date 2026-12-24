@@ -223,8 +223,11 @@ final class TlsTest {
     @Test
     static void sdk03_NameLocalhost() throws Exception {
         Keys keys = new Keys().authority("trusted").server("good", "trusted", "CN=x", "san=dns:localhost", "-1d")
-                .server("wrong", "trusted", "CN=localhost", "san=dns:a.localhost", "-1d");
-        for (String name : List.of("good", "wrong")) {
+                .server("wrong", "trusted", "CN=localhost", "san=dns:a.localhost", "-1d")
+                // Java itself accepts the next two, because their common name is right.
+                .server("no list", "trusted", "CN=localhost", "", "-1d")
+                .server("no name in the list", "trusted", "CN=localhost", "san=ip:127.0.0.1", "-1d");
+        for (String name : List.of("good", "wrong", "no list", "no name in the list")) {
             AtomicReference<String> host = new AtomicReference<>("");
             FakeServer.Handler handler = (request, out) -> {
                 host.set(request.header("host"));

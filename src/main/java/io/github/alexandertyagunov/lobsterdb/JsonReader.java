@@ -19,8 +19,11 @@ import java.util.function.Function;
 final class JsonReader {
     /** The limit of the server for a request. */
     static final int MAX_REQUEST_DEPTH = 64;
-    /** An answer has the values of a request inside its own lists and objects. */
-    static final int MAX_ANSWER_DEPTH = 128;
+    /**
+     * This is for a value of the type json in a history or a dry run. An import can save a value with more levels than
+     * a request: at most 127. The answer has 4 levels around it.
+     */
+    static final int MAX_ANSWER_DEPTH = 127 + 4;
     /** The names of an object must be in memory to find two equal ones. The server permits 2,000. */
     private static final int MAX_NAMES = 10_000;
     /** The largest float has 309 digits. */
@@ -271,23 +274,35 @@ final class JsonReader {
 
     /** Reads an integer, which is a string in an answer: many languages lose digits of a JSON number. */
     long integer() {
-        String digits = string();
-        int start = digits.startsWith("-") ? 1 : 0;
-        if (digits.length() == start || digits.length() > start + 19
-                || !digits.chars().skip(start).allMatch(c -> c >= '0' && c <= '9')) {
-            throw new Wrong();
-        }
+        return integer(string());
+    }
+
+    /** Accepts only the one form that the server writes: no plus, and no zero in front. */
+    static long integer(String digits) {
         try {
-            return Long.parseLong(digits);
+            long number = Long.parseLong(digits);
+            if (Long.toString(number).equals(digits)) {
+                return number;
+            }
         } catch (NumberFormatException e) {
-            throw new Wrong();
+            // The same error as for another form.
         }
+        throw new Wrong();
     }
 
     /** Reads the id of a record. */
     long id() {
+        long id = idOrZero();
+        if (id == 0) {
+            throw new Wrong();
+        }
+        return id;
+    }
+
+    /** Reads an id in a place where the server can also send 0, which is never the id of a record. */
+    long idOrZero() {
         long id = integer();
-        if (id <= 0) {
+        if (id < 0) {
             throw new Wrong();
         }
         return id;

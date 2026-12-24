@@ -217,7 +217,7 @@ final class ValuesTest {
             }
             byte[] body = text.toString().getBytes(StandardCharsets.ISO_8859_1);
             for (Runnable reader : List.<Runnable>of(() -> Answers.result(body, ""), () -> Answers.dryRun(body, ""),
-                    () -> Answers.history(body, "a", false, ""), () -> Answers.written(body, 5, ""))) {
+                    () -> Answers.history(body, "a", false, ""), () -> Answers.written(body, 5, false, ""))) {
                 try {
                     reader.run();
                     read++;

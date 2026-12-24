@@ -22,7 +22,7 @@ final class FilesExample {
                     Map.of("collection", "documents", "fields", fields));
             NewFile scan = new NewFile("march.txt", "", "24.50 EUR\n".getBytes(StandardCharsets.UTF_8));
             Change bill = Change.insert("documents", Map.of("title", "Bill of March", "scan", scan));
-            long id = db.write(List.of(documents, bill)).insertedIds().get(0);
+            long id = db.write(List.of(documents, bill)).insertedIds().get(0).orElseThrow();
             StoredFile file = db.downloadFile(new FilePlace("documents", id, "scan"));
             // CREATE_NEW does not replace a file that exists.
             Files.write(Path.of("bill.txt"), file.content(), StandardOpenOption.CREATE_NEW);
