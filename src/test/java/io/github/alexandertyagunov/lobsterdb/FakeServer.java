@@ -18,6 +18,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** A server that sends exactly the bytes of a test. A char of an answer is one byte. */
 final class FakeServer implements AutoCloseable {
@@ -25,6 +27,7 @@ final class FakeServer implements AutoCloseable {
             "HTTP/1.1 200 OK\r\nLobster-Api-Version: 1\r\nContent-Type: application/json\r\n";
     static final String EMPTY_RESULT =
             "{\"columns\":[],\"types\":[],\"rows\":[],\"stats\":{\"rows\":0,\"truncated\":false}}";
+    static final String CHECK = "Lobster-Request-Check";
     static final String SAVED = "{\"committed\":true,\"inserted_ids\":[\"1\"]}";
 
     /** A request. The names of the headers have small letters. */
@@ -73,6 +76,45 @@ final class FakeServer implements AutoCloseable {
 
     static ServerSocket listen(String address, int port) throws IOException {
         return new ServerSocket(port, 50, InetAddress.getByName(address));
+    }
+
+    /**
+     * Sends the value of Lobster-Request-Check back with each head, as the server does. A head must come in one piece.
+     */
+    private static final class Echo extends OutputStream {
+        private static final Pattern STATUS = Pattern.compile("HTTP/1\\.1 [0-9]{3}[^\r\n]*\r\n");
+        private final OutputStream out;
+        private String check = "";
+
+        Echo(OutputStream out) {
+            this.out = out;
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            out.write(b);
+        }
+
+        @Override
+        public void write(byte[] bytes, int from, int count) throws IOException {
+            if (!check.isEmpty()) {
+                String text = new String(bytes, from, count, StandardCharsets.ISO_8859_1);
+                String line = "$0" + CHECK + ": " + Matcher.quoteReplacement(check) + "\r\n";
+                out.write(STATUS.matcher(text).replaceAll(line).getBytes(StandardCharsets.ISO_8859_1));
+            } else {
+                out.write(bytes, from, count);
+            }
+        }
+
+        @Override
+        public void flush() throws IOException {
+            out.flush();
+        }
+    }
+
+    /** The stream below, for a test that sends its own value back. */
+    static OutputStream raw(OutputStream out) {
+        return ((Echo) out).out;
     }
 
     static boolean write(OutputStream out, String text) throws IOException {
@@ -131,11 +173,13 @@ final class FakeServer implements AutoCloseable {
     private void talk(Socket socket) {
         try (socket) {
             InputStream in = new BufferedInputStream(socket.getInputStream());
+            Echo out = new Echo(socket.getOutputStream());
             boolean isOpen = true;
             while (isOpen) {
                 Request request = read(in);
                 requests.incrementAndGet();
-                isOpen = handler.answer(request, socket.getOutputStream());
+                out.check = request.header(CHECK.toLowerCase(Locale.ROOT));
+                isOpen = handler.answer(request, out);
             }
         } catch (IOException e) {
             // The client closed the connection, or it refused the certificate.

@@ -67,7 +67,6 @@ final class Wire implements Closeable {
     private boolean isWhole;
     private boolean wasUsed;
     private boolean isUsedAgain;
-    private String lastId = "";
     /** The time when the last answer ended. */
     long idleSince;
 
@@ -150,11 +149,6 @@ final class Wire implements Closeable {
             Head head = new Head(Integer.parseInt(first.group(1)), headers());
             // After 101, the connection speaks another protocol.
             if (head.status >= 200 || head.status == 101) {
-                String id = head.one("lobster-request-id");
-                if (!id.isEmpty() && id.equals(lastId)) {
-                    throw new IOException("the answer to the last request came again");
-                }
-                lastId = id;
                 return head;
             }
         }

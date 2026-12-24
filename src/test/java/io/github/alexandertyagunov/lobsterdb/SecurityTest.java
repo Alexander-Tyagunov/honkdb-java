@@ -342,7 +342,7 @@ final class SecurityTest {
                 src/main/java/Client.java src/main/java/Connections.java src/main/java/JsonReader.java
                 src/main/java/LobsterException.java src/main/java/Transport.java src/main/java/Types.java
                 src/main/java/Values.java src/main/java/Watch.java src/main/java/Wire.java
-                src/main/java/module-info.java src/test/java/ConnectionTest.java
+                src/main/java/module-info.java src/test/java/CheckTest.java src/test/java/ConnectionTest.java
                 src/test/java/ContractTest.java src/test/java/FakeServer.java
                 src/test/java/HttpTest.java src/test/java/NamesTest.java
                 src/test/java/ProcessTest.java src/test/java/SecurityTest.java

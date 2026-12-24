@@ -152,9 +152,13 @@ don't leave a client running while the server is stopped.
 Many threads can use one `Client`, and it has at most 64 connections. Make one for the life of the program, and close
 it at the end. An interruption of a thread stops its call, and the thread stays interrupted.
 
-If a faulty server or proxy sends an answer that no request asked for, a reused connection can mix up answers. For a
-client shared by several users behind a proxy, turn on a new connection for every request. The option is
-`reuseConnections(false)` of `Client.builder`.
+Each request has a new random value in the header `Lobster-Request-Check`, and the server sends it back. The client
+refuses an answer without this value, because it can belong to another request. The error has the code
+`request_check_failed`. An older server does not send the value, so the client does not work with it. The value does not
+show who the server is. The certificate of `https` does that.
+
+The client uses a connection again. With `reuseConnections(false)` of `Client.builder`, each request gets a new
+one, which is slower.
 
 The client ignores the proxy settings of the JVM, such as `https.proxyHost`, and has no option for a proxy.
 

@@ -2,9 +2,9 @@ package io.github.alexandertyagunov.lobsterdb;
 
 import static io.github.alexandertyagunov.lobsterdb.ContractTest.INSERT;
 import static io.github.alexandertyagunov.lobsterdb.ContractTest.PLACE;
+import static io.github.alexandertyagunov.lobsterdb.FakeServer.answer;
 import static io.github.alexandertyagunov.lobsterdb.FakeServer.json;
 import static io.github.alexandertyagunov.lobsterdb.FakeServer.write;
-import static io.github.alexandertyagunov.lobsterdb.Tests.ID;
 import static io.github.alexandertyagunov.lobsterdb.Tests.TOKEN;
 import static io.github.alexandertyagunov.lobsterdb.Tests.VALUE;
 import static io.github.alexandertyagunov.lobsterdb.Tests.equal;
@@ -26,13 +26,13 @@ import java.util.function.Supplier;
 final class ConnectionTest {
     private static final Class<LobsterException.Protocol> PROTOCOL = LobsterException.Protocol.class;
     private static final Class<LobsterException.UnknownOutcome> UNKNOWN = LobsterException.UnknownOutcome.class;
-    private static final String OTHER_ID = "f".repeat(32);
 
     private ConnectionTest() {}
 
     /** An answer to a query or to a write. The column of a result tells which request it is for. */
-    private static String answerFor(String id, String name, boolean isWrite) {
-        return json(id, isWrite ? FakeServer.SAVED : "{\"columns\":[\"" + name
+    private static String answerFor(String check, String name, boolean isWrite) {
+        String header = check.isEmpty() ? "" : FakeServer.CHECK + ": " + check + "\r\n";
+        return answer(200, "application/json", header, isWrite ? FakeServer.SAVED : "{\"columns\":[\"" + name
                 + "\"],\"types\":[\"int\"],\"rows\":[],\"stats\":{\"rows\":0,\"truncated\":false}}");
     }
 
@@ -45,12 +45,19 @@ final class ConnectionTest {
     }
 
     /** Sends an answer that no request asked for, in a way that the case names. */
-    private static FakeServer.Handler unrequestedAnswers(String time, String lateId) {
-        return (request, out) -> {
+    private static FakeServer.Handler unrequestedAnswers(String time, String lateCheck) {
+        return (request, echo) -> {
+            OutputStream out = FakeServer.raw(echo);
+            String check = request.header("lobster-request-check");
             boolean isFirst = request.text().contains("first");
             boolean isWrite = request.target().equals("/v1/write");
-            String late = answerFor(lateId, "late", isWrite);
-            String good = answerFor(isFirst ? ID : "", isFirst ? "first" : "second", isWrite);
+            // On the connection of the first request, each other request has a value that this test did not see before.
+            String late = answerFor(switch (lateCheck) {
+                case "earlier" -> isFirst ? check : firstCheck;
+                case "other" -> CheckTest.other(check);
+                default -> "";
+            }, "late", isWrite);
+            String good = answerFor(check, isFirst ? "first" : "second", isWrite);
             switch (isFirst ? time : "second " + time) {
                 case "one piece" -> write(out, good + late);
                 case "delayed" -> {
@@ -61,7 +68,7 @@ final class ConnectionTest {
                 case "second joined" -> {
                     write(out, isLateHere(out) ? late + good : good);
                 }
-                case "second same ID" -> {
+                case "second in two pieces" -> {
                     if (isLateHere(out)) {
                         write(out, late);
                         sleep(100);
@@ -72,6 +79,7 @@ final class ConnectionTest {
             }
             if (isFirst) {
                 first = out;
+                firstCheck = check;
             }
             return true;
         };
@@ -79,6 +87,7 @@ final class ConnectionTest {
 
     /** The connection of the first request. The tests that use it run in one thread. */
     private static OutputStream first;
+    private static String firstCheck = "";
 
     private static boolean isLateHere(OutputStream out) {
         // A socket gives the same stream each time.
@@ -107,21 +116,21 @@ final class ConnectionTest {
 
     private static void checkUnrequestedAnswers(Supplier<ServerSocket> listener, String scheme, String roots)
             throws Exception {
-        for (String time : List.of("one piece", "delayed", "joined", "same ID")) {
-            boolean isHidden = time.equals("same ID");
-            for (String lateId : isHidden ? List.of(ID) : List.of(ID, OTHER_ID, "")) {
+        for (String time : List.of("one piece", "delayed", "joined", "in two pieces")) {
+            for (String lateCheck : List.of("earlier", "other", "no")) {
                 for (boolean isWrite : new boolean[] {false, true}) {
-                    check(listener.get(), scheme, roots, time, lateId, isWrite, true);
+                    check(listener.get(), scheme, roots, time, lateCheck, isWrite, true);
                 }
             }
-            check(listener.get(), scheme, roots, time, OTHER_ID, false, false);
+            check(listener.get(), scheme, roots, time, "earlier", false, false);
         }
     }
 
-    private static void check(ServerSocket listener, String scheme, String roots, String time, String lateId,
+    private static void check(ServerSocket listener, String scheme, String roots, String time, String lateCheck,
             boolean isWrite, boolean keepsConnections) throws Exception {
-        String name = scheme + ", " + time + ", ID " + lateId + ", write " + isWrite + ", keeps " + keepsConnections;
-        try (FakeServer fake = new FakeServer(listener, unrequestedAnswers(time, lateId))) {
+        String name = scheme + ", " + time + ", " + lateCheck + " value, write " + isWrite
+                + ", keeps " + keepsConnections;
+        try (FakeServer fake = new FakeServer(listener, unrequestedAnswers(time, lateCheck))) {
             Client.Builder builder = Client.builder(scheme + "://127.0.0.1:" + fake.port(), TOKEN);
             if (!roots.isEmpty()) {
                 builder.rootCertificates(roots.getBytes(StandardCharsets.UTF_8));
@@ -130,7 +139,7 @@ final class ConnectionTest {
             try (Client client = builder.build()) {
                 equal(name, List.of("first"), client.query("first").columns());
                 sleep(120);
-                boolean isInTheCall = time.equals("joined") || time.equals("same ID");
+                boolean isInTheCall = time.equals("joined") || time.equals("in two pieces");
                 if (isWrite && isInTheCall) {
                     fails(UNKNOWN, name, () -> client.write(INSERT));
                     equal(name + ": requests", 2, fake.requests.get());

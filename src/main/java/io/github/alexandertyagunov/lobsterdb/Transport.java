@@ -6,7 +6,9 @@ import io.github.alexandertyagunov.lobsterdb.LobsterException.ServerText;
 import io.github.alexandertyagunov.lobsterdb.Watch.End;
 import io.github.alexandertyagunov.lobsterdb.Wire.Head;
 import java.io.IOException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
@@ -25,6 +27,18 @@ final class Transport implements AutoCloseable {
     private static final long MAX_RETRY_AFTER = TimeUnit.SECONDS.toMillis(10);
     private static final long FIRST_DELAY = 200;
     private static final long NEVER = -1;
+    /** The client can try one time more, but not on a connection that had another request. */
+    private static final long ON_NEW_CONNECTION = -2;
+    /**
+     * This header has a random value in each request, and the server sends it back. So an answer to another request,
+     * from a server or a proxy with a defect, is found. It does not show who the server is: TLS does that.
+     */
+    private static final String CHECK = "Lobster-Request-Check";
+    /**
+     * The first version of the server that sends the value back.
+     * BEFORE THE FIRST PUSH: put the version here.
+     */
+    static final String MIN_SERVER = "VERSION";
     private static final String NOT_FROM_API = "the answer does not come from the API of LobsterDB";
 
     /**
@@ -56,7 +70,7 @@ final class Transport implements AutoCloseable {
         }
     }
 
-    /** Another try can help after this time in milliseconds, or NEVER. */
+    /** Another try can help after this time in milliseconds, or ON_NEW_CONNECTION, or NEVER. */
     record Failure(LobsterException error, long again) implements Outcome {}
 
     private final Address address;
@@ -64,7 +78,9 @@ final class Transport implements AutoCloseable {
     private final Supplier<String> authorization;
     private final long callLimit;
     private final long fileLimit;
-    private final Connections connections;
+    final Connections connections;
+    /** A test can set another one. */
+    SecureRandom random = new SecureRandom();
 
     Transport(Address address, String token, long callLimit, long fileLimit, Connections connections) {
         this.address = address;
@@ -87,17 +103,20 @@ final class Transport implements AutoCloseable {
     /** Sends a call, and sends a read again after an error that can go away. */
     Answer send(Call call) {
         try (Watch watch = connections.watch(call.isFile ? fileLimit : callLimit)) {
+            boolean isNew = false;
             for (int attempt = 1; ; attempt++) {
-                Outcome outcome = once(call, watch);
+                Outcome outcome = once(call, watch, isNew);
                 if (outcome instanceof Answer answer) {
                     return answer;
                 }
                 Failure failure = (Failure) outcome;
-                if (!call.canRepeat || failure.again == NEVER || attempt == MAX_ATTEMPTS) {
+                boolean isWrong = failure.again == ON_NEW_CONNECTION;
+                if (!call.canRepeat || failure.again == NEVER || isWrong && isNew || attempt == MAX_ATTEMPTS) {
                     throw failure.error;
                 }
+                isNew |= isWrong;
                 // Many clients of one busy server must not come back at the same moment.
-                long delay = failure.again + ThreadLocalRandom.current().nextLong(FIRST_DELAY << attempt);
+                long delay = Math.max(failure.again, 0) + ThreadLocalRandom.current().nextLong(FIRST_DELAY << attempt);
                 if (TimeUnit.NANOSECONDS.toMillis(watch.left()) <= delay) {
                     throw failure.error;
                 }
@@ -112,17 +131,28 @@ final class Transport implements AutoCloseable {
     }
 
     /** Sends a call one time. */
-    private Outcome once(Call call, Watch watch) {
-        byte[] head = head(call);
+    private Outcome once(Call call, Watch watch, boolean isNew) {
+        String check = newCheck();
+        byte[] head = head(call, check);
         final Wire wire;
         try {
-            wire = connections.take(watch);
+            wire = connections.take(watch, isNew);
         } catch (IOException e) {
             // Nothing was sent, so this is clear also for a write.
             return lost(call, watch, e);
         }
         // From here, the server can have a part of the request.
-        return guarded(call, () -> exchange(call, watch, wire, head));
+        return guarded(call, () -> exchange(call, watch, wire, head, check));
+    }
+
+    private String newCheck() {
+        byte[] value = new byte[16];
+        try {
+            random.nextBytes(value);
+        } catch (RuntimeException e) {
+            throw new LobsterException.Config("the random source of this computer failed, nothing was sent");
+        }
+        return HexFormat.of().formatHex(value);
     }
 
     /**
@@ -145,7 +175,7 @@ final class Transport implements AutoCloseable {
                 Facts.of(operation), "the client failed with the answer: " + error.getClass().getName());
     }
 
-    private Outcome exchange(Call call, Watch watch, Wire wire, byte[] head) {
+    private Outcome exchange(Call call, Watch watch, Wire wire, byte[] head, String check) {
         try {
             IOException broken = null;
             try {
@@ -159,6 +189,11 @@ final class Transport implements AutoCloseable {
                 answer = wire.head();
             } catch (IOException e) {
                 return sent(call, lost(call, watch, broken == null ? e : broken));
+            }
+            // This comes before each other look at the answer, also at its status.
+            if (!answer.one(CHECK.toLowerCase(Locale.ROOT)).equals(check)) {
+                connections.dropIdle();
+                return sent(call, new Failure(LobsterException.wrongCheck(call.operation), ON_NEW_CONNECTION));
             }
             if (answer.status() != 200) {
                 return refused(call, wire, answer);
@@ -176,11 +211,12 @@ final class Transport implements AutoCloseable {
         }
     }
 
-    private byte[] head(Call call) {
+    private byte[] head(Call call, String check) {
         List<String> lines = new ArrayList<>();
         lines.add(call.method + " " + call.target + " HTTP/1.1");
         lines.add("Host: " + address.authority());
         lines.add("User-Agent: lobsterdb-java");
+        lines.add(CHECK + ": " + check);
         lines.add("Accept: " + call.wants);
         if (!connections.keepsConnections()) {
             lines.add("Connection: close");

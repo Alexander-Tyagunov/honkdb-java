@@ -54,7 +54,7 @@ public final class Client implements AutoCloseable {
             Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?: *;[ -~]*)?");
     private static final byte[] NOTHING = {};
 
-    private final Transport transport;
+    final Transport transport;
 
     /**
      * Makes a client with the usual limits. It does not connect yet.

@@ -134,8 +134,12 @@ final class Connections implements AutoCloseable {
         }
     }
 
-    /** Gives a connection to the server. The watch closes it when the call must end. */
-    Wire take(Watch watch) throws IOException {
+    /**
+     * Gives a connection to the server. The watch closes it when the call must end.
+     *
+     * @param isNew no other request used the connection
+     */
+    Wire take(Watch watch, boolean isNew) throws IOException {
         if (watch.look() != Watch.End.NONE) {
             throw new InterruptedIOException();
         }
@@ -149,7 +153,7 @@ final class Connections implements AutoCloseable {
         Wire wire = null;
         boolean isReady = false;
         try {
-            wire = idle();
+            wire = isNew ? null : idle();
             if (wire == null) {
                 wire = open(watch);
             } else {
