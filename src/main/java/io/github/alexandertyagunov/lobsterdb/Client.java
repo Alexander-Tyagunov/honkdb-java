@@ -20,6 +20,7 @@ import io.github.alexandertyagunov.lobsterdb.Types.Query;
 import io.github.alexandertyagunov.lobsterdb.Types.Result;
 import io.github.alexandertyagunov.lobsterdb.Types.StoredFile;
 import io.github.alexandertyagunov.lobsterdb.Types.WriteResult;
+import io.github.alexandertyagunov.lobsterdb.WriteKeys.Moment;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -35,8 +36,9 @@ import java.util.regex.Pattern;
  *
  * <p>Many threads can use one client. Make one, use it for the life of the program, and close it at the end.
  *
- * <p>The client repeats a read after a broken connection or a busy server. It never repeats a write: when the
- * answer to a write is lost, the error is {@link LobsterException.UnknownOutcome}.
+ * <p>The client repeats a read after a broken connection or a busy server. It does not repeat a write: when the
+ * answer to a write is lost, the error is {@link LobsterException.UnknownOutcome}. {@link Builder#writeKeys} changes
+ * this.
  *
  * <p>It connects only to the given address, uses no proxy, follows no redirect and always checks the certificate.
  * Plain http works only for this computer. An interruption of the thread ends a call, and the thread stays
@@ -57,6 +59,7 @@ public final class Client implements AutoCloseable {
     private static final byte[] NOTHING = {};
 
     final Transport transport;
+    final WriteKeys keys;
 
     /**
      * Makes a client with the usual limits. It does not connect yet.
@@ -80,6 +83,7 @@ public final class Client implements AutoCloseable {
         }
         transport = new Transport(address, token, from.callLimit, from.fileLimit,
                 new Connections(address, from.connectLimit, from.keepsConnections, from.roots));
+        keys = new WriteKeys(transport, from.usesWriteKeys);
     }
 
     /** Makes a client with other limits or certificates. */
@@ -97,6 +101,7 @@ public final class Client implements AutoCloseable {
         // The server gives the bytes of a file 120 s.
         private long fileLimit = Duration.ofSeconds(150).toNanos();
         private boolean keepsConnections = true;
+        private boolean usesWriteKeys = WriteKeys.IS_DEFAULT;
         private byte[] roots;
 
         private Builder(String address, String token) {
@@ -134,6 +139,20 @@ public final class Client implements AutoCloseable {
          */
         public Builder reuseConnections(boolean reuse) {
             keepsConnections = reuse;
+            return this;
+        }
+
+        /**
+         * Tells if a write or an edit can be sent again after a lost answer. The default is false. With true, each
+         * write has a random key, and the server saves the changes of one key only one time. Before the first write,
+         * and then after 10 minutes, the client asks the server if it keeps keys. When it does not, the client sends
+         * no key and does not repeat a write.
+         *
+         * <p>All servers behind the address must have the same database, and not copies of it.
+         * {@link LobsterException.UnknownOutcome} stays possible.
+         */
+        public Builder writeKeys(boolean use) {
+            usesWriteKeys = use;
             return this;
         }
 
@@ -257,14 +276,20 @@ public final class Client implements AutoCloseable {
      * @param reason a text for the history, or an empty one
      */
     public WriteResult write(List<Change> changes, String reason) {
-        return write(changes, reason, transport.callLimit);
+        return write(changes, reason, transport.callLimit, keys.clock.get());
     }
 
-    /** Sends a write with a limit in nanoseconds. */
-    WriteResult write(List<Change> changes, String reason, long limit) {
+    /**
+     * Sends a write.
+     *
+     * @param limit the time that is left for it in nanoseconds
+     * @param start the start of the call, or of the whole edit
+     */
+    WriteResult write(List<Change> changes, String reason, long limit, Moment start) {
         // The caller can change the list while the call runs.
         List<Change> all = List.copyOf(changes);
-        Answer answer = transport.send(post("write", "/v1/write", writeRequest(all, reason), false, false), limit);
+        Call call = post("write", "/v1/write", writeRequest(all, reason), false, false);
+        Answer answer = keys.send(call, limit, start);
         return written("write", answer.body(),
                 () -> Answers.written(answer.body(), all.size(), answer.isReplayed(), answer.requestId()));
     }
@@ -396,6 +421,11 @@ public final class Client implements AutoCloseable {
         } catch (LobsterException.Busy e) {
             return false;
         }
+    }
+
+    /** The question if the server keeps keys. */
+    static Call info() {
+        return get("info", "/v1/info", Transport.JSON, MAX_RESPONSE, false);
     }
 
     private static Call get(String operation, String target, String wants, int max, boolean isFile) {

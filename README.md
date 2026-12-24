@@ -23,6 +23,13 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
 The function can run up to 5 times. It must only calculate, and not send mail, charge money or do anything else outside
 the database. The [guide](docs/guide.md#change-a-record) has the details, and the start of a server for this example.
 
+## When the answer is lost
+
+When a connection breaks after a write was sent, the error is `UnknownOutcome`: the changes can be saved or not. With
+`writeKeys(true)` of `Client.builder`, the client can send the write again, and the server saves it only one time.
+**LobsterDB 0.1.0 cannot open the database after the first such write.** Read the
+[details](docs/guide.md#repeat-a-write-safely) before you use it.
+
 ## More
 
 - [Guide](docs/guide.md): queries, values, changes, writes, files, errors, connections and limits, with examples that a

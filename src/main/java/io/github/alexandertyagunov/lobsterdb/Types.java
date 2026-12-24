@@ -270,17 +270,20 @@ public final class Types {
      * The answer to a write that is on the disk.
      *
      * @param insertedIds one entry for each new record, in the order of the changes. An entry is empty when the server
-     *     does not tell the id. This is only so in a repeated answer, and this client asks for none
+     *     does not tell the id. This is only so when replayed is true
      * @param change the number in the history. It is 0 when the database keeps none, when nothing changed, and
      *     for a token with a role of the database
      * @param defaults the values that the server added to new records
      * @param areDefaultsCut true when some defaults are missing here, because there are too many
      * @param triggers the triggers that ran, or null
-     * @param requestId finds the call in the log of the server
+     * @param replayed true when an earlier try of this call saved the changes, and its answer was lost. Then defaults
+     *     is empty and triggers is null, also when the server added values or ran triggers. See
+     *     {@link Client.Builder#writeKeys}
+     * @param requestId finds the call in the log of the server. When replayed is true, it is that of the last try
      */
     public record WriteResult(
             List<OptionalLong> insertedIds, long change, List<Defaults> defaults, boolean areDefaultsCut, Json triggers,
-            String requestId) {
+            boolean replayed, String requestId) {
         @Override
         public String toString() {
             return "WriteResult(change " + change + ", " + insertedIds.size() + " new records)";

@@ -229,7 +229,7 @@ final class ContractTest {
                     + ",\"collection\":\"orders\",\"id\":\"9\"}],\"defaults_complete\":false," + TYPES + "}");
             equal("write",
                     new WriteResult(List.of(OptionalLong.of(9)), 41, List.of(new Defaults("orders", 9, want)), true,
-                            null, ID),
+                            null, false, ID),
                     client.write(INSERT));
 
             List<RecordChange> changes = List.of(

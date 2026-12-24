@@ -22,11 +22,12 @@ final class Transport implements AutoCloseable {
     static final String TEXT = "text/plain";
 
     private static final int MAX_ERROR = 64 << 10;
-    private static final int MAX_ATTEMPTS = 3;
+    static final int MAX_ATTEMPTS = 3;
     /** The server asks for 5 s. A wrong value must not hold the caller for long. */
     private static final long MAX_RETRY_AFTER = TimeUnit.SECONDS.toMillis(10);
-    private static final long FIRST_DELAY = 200;
-    private static final long NEVER = -1;
+    /** In milliseconds. */
+    static final long FIRST_DELAY = 200;
+    static final long NEVER = -1;
     /** The client can try one time more, but not on a connection that had another request. */
     private static final long ON_NEW_CONNECTION = -2;
     /**
@@ -112,7 +113,7 @@ final class Transport implements AutoCloseable {
         try (Watch watch = connections.watch(limit)) {
             boolean isNew = false;
             for (int attempt = 1; ; attempt++) {
-                Outcome outcome = once(call, watch, isNew);
+                Outcome outcome = once(call, "", watch, isNew);
                 if (outcome instanceof Answer answer) {
                     return answer;
                 }
@@ -137,10 +138,27 @@ final class Transport implements AutoCloseable {
         }
     }
 
+    /**
+     * Tries a write one time. It returns each error, because an earlier try can have saved the write.
+     *
+     * @param key the key of the write, or an empty text
+     * @param limit the time in nanoseconds
+     * @param isNew no other request used the connection
+     */
+    Outcome attempt(Call call, String key, long limit, boolean isNew) {
+        try (Watch watch = connections.watch(limit)) {
+            return once(call, key, watch, isNew);
+        } catch (LobsterException e) {
+            return new Failure(e, NEVER);
+        } catch (RuntimeException e) {
+            return new Failure(defect(call.operation, e), NEVER);
+        }
+    }
+
     /** Sends a call one time. */
-    private Outcome once(Call call, Watch watch, boolean isNew) {
-        String check = newCheck();
-        byte[] head = head(call, check);
+    private Outcome once(Call call, String key, Watch watch, boolean isNew) {
+        String check = HexFormat.of().formatHex(randomBytes(16));
+        byte[] head = head(call, check, key);
         final Wire wire;
         try {
             wire = connections.take(watch, isNew);
@@ -152,14 +170,14 @@ final class Transport implements AutoCloseable {
         return guarded(call, () -> exchange(call, watch, wire, head, check));
     }
 
-    private String newCheck() {
-        byte[] value = new byte[16];
+    byte[] randomBytes(int count) {
+        byte[] value = new byte[count];
         try {
             random.nextBytes(value);
         } catch (RuntimeException e) {
             throw new LobsterException.Config("the random source of this computer failed, nothing was sent");
         }
-        return HexFormat.of().formatHex(value);
+        return value;
     }
 
     /**
@@ -206,10 +224,12 @@ final class Transport implements AutoCloseable {
                 return refused(call, wire, answer);
             }
             if (broken != null) {
-                return sent(call, lost(call, watch, broken));
+                return last(call, sent(call, lost(call, watch, broken)));
             }
             try {
                 return checked(call, answer, wire.body(answer, call.max));
+            } catch (Wire.TwoAnswers e) {
+                return last(call, sent(call, lost(call, watch, e)));
             } catch (IOException e) {
                 return sent(call, lost(call, watch, e));
             }
@@ -218,7 +238,12 @@ final class Transport implements AutoCloseable {
         }
     }
 
-    private byte[] head(Call call, String check) {
+    /** The answer had the right check value and was not cut, so a write is not sent again after it. */
+    private static Failure last(Call call, Failure failure) {
+        return call.isRead ? failure : new Failure(failure.error, NEVER);
+    }
+
+    private byte[] head(Call call, String check, String key) {
         List<String> lines = new ArrayList<>();
         lines.add(call.method + " " + call.target + " HTTP/1.1");
         lines.add("Host: " + address.authority());
@@ -230,6 +255,9 @@ final class Transport implements AutoCloseable {
         }
         if (!call.isPublic) {
             lines.add(authorization.get());
+        }
+        if (!key.isEmpty()) {
+            lines.add(WriteKeys.HEADER + ": " + key);
         }
         if (!call.sends.isEmpty()) {
             lines.add("Content-Type: " + call.sends);
@@ -265,9 +293,9 @@ final class Transport implements AutoCloseable {
         return id.matches("[0-9a-f]{32}") ? id : "";
     }
 
-    /** After a part of a write was sent, a failure is an unknown outcome. */
+    /** After a part of a write was sent, a failure is an unknown outcome. Only {@link WriteKeys} can try again. */
     private static Failure sent(Call call, Failure failure) {
-        return call.isRead ? failure : new Failure(failure.error.asUnknownOutcome(), NEVER);
+        return call.isRead ? failure : new Failure(failure.error.asUnknownOutcome(), failure.again);
     }
 
     /** The error for a call without a complete answer. */

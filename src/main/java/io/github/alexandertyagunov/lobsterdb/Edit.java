@@ -11,6 +11,7 @@ import io.github.alexandertyagunov.lobsterdb.Types.Json;
 import io.github.alexandertyagunov.lobsterdb.Types.Query;
 import io.github.alexandertyagunov.lobsterdb.Types.Result;
 import io.github.alexandertyagunov.lobsterdb.Types.WriteResult;
+import io.github.alexandertyagunov.lobsterdb.WriteKeys.Moment;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -46,6 +47,7 @@ final class Edit {
     private final List<String> fields;
     private final Query query;
     private final long end;
+    private final Moment start;
 
     /** What a run read. Each expected value is the JSON of the answer, so it goes back without a change. */
     private record Old(RecordView record, Map<String, Object> expected) {
@@ -62,6 +64,7 @@ final class Edit {
         // The function could change the list of the caller.
         this.fields = new ArrayList<>(fields);
         query = query(collection, id, this.fields);
+        start = client.keys.clock.get();
         end = System.nanoTime() + client.transport.callLimit;
     }
 
@@ -77,11 +80,10 @@ final class Edit {
                 throw refuse("the function returned a field that is not in the list of this edit");
             }
             checkTime();
-            // Each run is a new write with a new body. A key for a safe write belongs here: a new one for each run.
-            // Only the same bytes, sent again after a lost answer, can have the same key.
+            // Each run is a new write with a new body, so it also has a new key.
             List<Change> changes = List.of(Change.update(collection, id, values).expecting(old.expected));
             try {
-                return Optional.of(client.write(changes, reason, left()));
+                return Optional.of(client.write(changes, reason, left(), start));
             } catch (LobsterException.RecordChanged e) {
                 // This class is only for a complete answer that nothing was saved.
                 if (run == MAX_RUNS) {

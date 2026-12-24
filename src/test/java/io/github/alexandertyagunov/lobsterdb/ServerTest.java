@@ -49,8 +49,8 @@ final class ServerTest {
         private final Path database = folder.resolve("test.lobster");
         private final Path log = folder.resolve("log.txt");
         private final String program;
-        private final Process process;
-        final int port;
+        private Process process;
+        volatile int port;
 
         RealServer(String... options) throws Exception {
             this(false, options);
@@ -81,6 +81,16 @@ final class ServerTest {
                 all.add(1, database.toString());
                 run(all.toArray(String[]::new));
             }
+            start(hasBackups, options);
+        }
+
+        /** Stops the server, and opens the same database with a new one on another port. */
+        void restart() throws Exception {
+            stop();
+            start(true, List.of());
+        }
+
+        private void start(boolean hasBackups, List<String> options) throws Exception {
             try (ServerSocket free = FakeServer.listen("127.0.0.1", 0)) {
                 port = free.getLocalPort();
             }

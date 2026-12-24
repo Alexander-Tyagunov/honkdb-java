@@ -205,7 +205,7 @@ final class SecurityTest {
         return List.of(json, state, change, defaults, entry, stats, INSERT.get(0), Param.choice(VALUE),
                 Param.link(VALUE, 1), new Query(VALUE, record, 0, VALUE), new Appointment(LocalDateTime.MIN, VALUE),
                 new Result(List.of(VALUE), List.of(VALUE), List.of(List.of(VALUE)), stats, ID),
-                new WriteResult(List.of(OptionalLong.of(1)), 1, List.of(defaults), false, json, ID),
+                new WriteResult(List.of(OptionalLong.of(1)), 1, List.of(defaults), false, json, true, ID),
                 new DryRunResult(List.of(change), 0, json, ID), new History(List.of(entry), List.of(change), 0, ID),
                 new NewFile(VALUE, VALUE, bytes), new StoredFile(VALUE, bytes, ID), new FileInfo(VALUE, VALUE, 1),
                 new Backup(VALUE, 1, ID),
@@ -239,7 +239,7 @@ final class SecurityTest {
         }
         equal("methods", new TreeSet<>(List.of("""
                 Builder.build Builder.connectTimeout Builder.reuseConnections Builder.rootCertificates
-                Builder.timeout Builder.toString
+                Builder.timeout Builder.toString Builder.writeKeys
                 Change.delete Change.expecting Change.insert Change.operation Change.toString Change.undo Change.update
                 Client.backup Client.builder Client.close Client.describe Client.downloadFile Client.dryRun
                 Client.edit Client.health Client.history Client.query Client.ready Client.toString
@@ -353,6 +353,7 @@ final class SecurityTest {
                 src/main/java/JsonReader.java src/main/java/RecordView.java
                 src/main/java/LobsterException.java src/main/java/Transport.java src/main/java/Types.java
                 src/main/java/Values.java src/main/java/Watch.java src/main/java/Wire.java
+                src/main/java/WriteKeys.java src/test/java/KeysServerTest.java src/test/java/KeysTest.java
                 src/main/java/module-info.java src/test/java/CheckTest.java src/test/java/ConnectionTest.java
                 src/test/java/ContractTest.java src/test/java/EditServerTest.java src/test/java/EditTest.java
                 src/test/java/FakeServer.java
