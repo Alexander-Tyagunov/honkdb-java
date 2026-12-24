@@ -8,14 +8,17 @@ import static io.github.alexandertyagunov.lobsterdb.Tests.isTrue;
 import io.github.alexandertyagunov.lobsterdb.Tests.Test;
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -201,6 +204,18 @@ final class TlsTest {
                 Client client = new Client("https://127.0.0.1:" + fake.port(), TOKEN)) {
             fails(LobsterException.Connection.class, "plain server", client::describe);
             equal("requests", 0, fake.requests.get());
+        }
+    }
+
+    /** The server accepts the connection and then says nothing, so only the handshake waits. */
+    @Test
+    static void sdk12_SlowHandshake() throws Exception {
+        try (ServerSocket silent = FakeServer.listen("127.0.0.1", 0);
+                Client client = Client.builder("https://127.0.0.1:" + silent.getLocalPort(), TOKEN)
+                        .connectTimeout(Duration.ofMillis(400)).build()) {
+            long start = System.nanoTime();
+            fails(LobsterException.Timeout.class, "handshake", client::describe);
+            isTrue("it took too long", System.nanoTime() - start < TimeUnit.SECONDS.toNanos(10));
         }
     }
 

@@ -14,7 +14,7 @@ import java.util.function.Function;
 
 /**
  * Reads JSON as RFC 8259 defines it, and makes only plain data. It refuses two equal names in an object, text
- * that is not UTF-8, and too many levels.
+ * that is not UTF-8, and too many levels. Only a value of the type json can have two equal names.
  */
 final class JsonReader {
     /** The limit of the server for a request. */
@@ -30,8 +30,15 @@ final class JsonReader {
     static final class Wrong extends RuntimeException {
         private static final long serialVersionUID = 1;
 
+        private final boolean isRepeatedName;
+
         Wrong() {
+            this(false);
+        }
+
+        private Wrong(boolean isRepeatedName) {
             super("not the expected JSON", null, false, false);
+            this.isRepeatedName = isRepeatedName;
         }
     }
 
@@ -40,6 +47,8 @@ final class JsonReader {
     private int at;
     /** The number of levels that can still start. */
     private int levels;
+    /** True inside a value that this reader does not read itself. */
+    private boolean allowsRepeats;
 
     private JsonReader(byte[] text, int levels) {
         this.text = text;
@@ -56,12 +65,36 @@ final class JsonReader {
         return value;
     }
 
-    /** Checks the next value, moves past it and returns a reader for it, for a value that needs a later one. */
+    /** Tells if an object of a wrong answer has a name twice. This is only for the reason in the error. */
+    static boolean hasRepeatedNames(byte[] text) {
+        try {
+            read(text, MAX_ANSWER_DEPTH, in -> {
+                in.skip();
+                return null;
+            });
+            return false;
+        } catch (Wrong e) {
+            return e.isRepeatedName;
+        }
+    }
+
+    /**
+     * Moves past the next value and returns a reader for it, for a value that needs the types of the answer. Only
+     * that reader finds two equal names, so the caller must use it.
+     */
     JsonReader later() {
         JsonReader reader = new JsonReader(text, levels);
         reader.at = at;
-        skip();
+        pass();
         return reader;
+    }
+
+    /** Moves past the next value as {@link #skip}, but permits two equal names in an object. */
+    void pass() {
+        boolean before = allowsRepeats;
+        allowsRepeats = true;
+        skip();
+        allowsRepeats = before;
     }
 
     /** The first byte of the next token, or 0 at the end. A real 0 is also not JSON. */
@@ -97,7 +130,10 @@ final class JsonReader {
             Set<String> names = new HashSet<>();
             do {
                 String name = string();
-                if (!names.add(name) || names.size() > MAX_NAMES) {
+                if (!allowsRepeats && !names.add(name)) {
+                    throw new Wrong(true);
+                }
+                if (names.size() > MAX_NAMES) {
                     throw new Wrong();
                 }
                 take(':');
@@ -361,9 +397,18 @@ final class JsonReader {
 
     /** Checks the next value and returns its text. */
     Types.Json json() {
+        return text(this::skip);
+    }
+
+    /** Returns the text of a value of the type json. The server keeps what a person wrote, also two equal names. */
+    Types.Json storedJson() {
+        return text(this::pass);
+    }
+
+    private Types.Json text(Runnable move) {
         next();
         int start = at;
-        skip();
+        move.run();
         return new Types.Json(new String(text, start, at - start, StandardCharsets.UTF_8));
     }
 }

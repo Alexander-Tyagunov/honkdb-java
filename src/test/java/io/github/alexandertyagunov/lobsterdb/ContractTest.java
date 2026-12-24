@@ -37,6 +37,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** The tests in this file follow docs/api/README.md. */
@@ -231,8 +232,8 @@ final class ContractTest {
                     client.write(INSERT));
 
             List<RecordChange> changes = List.of(
-                    new RecordChange("orders", 9, State.NONE, new State(want, false)),
-                    new RecordChange("orders", 8, new State(null, true),
+                    new RecordChange("orders", OptionalLong.of(9), State.NONE, new State(want, false)),
+                    new RecordChange("orders", OptionalLong.of(8), new State(null, true),
                             new State(Collections.singletonMap("total", null), false)));
             String records = "[{\"collection\":\"orders\",\"id\":\"9\",\"before\":null,\"after\":" + record + "},"
                     + "{\"before\":\"purged\",\"after\":{\"total\":null},\"collection\":\"orders\",\"id\":\"8\"}]";

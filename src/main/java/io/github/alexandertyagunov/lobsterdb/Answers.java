@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -166,6 +167,7 @@ final class Answers {
             switch (name) {
                 case "committed" -> is[0] = in.bool();
                 case "dry_run" -> is[1] = in.bool();
+                case "records" -> in.pass();
                 default -> in.skip();
             }
         });
@@ -188,7 +190,7 @@ final class Answers {
                 default -> in.skip();
             }
         });
-        List<RecordChange> changes = needed(read.changes).array(MAX_ENTRIES, read.records::change);
+        List<RecordChange> changes = needed(read.changes).array(MAX_ENTRIES, in -> read.records.change(in, true));
         return new DryRunResult(changes, read.more, read.triggers, requestId);
     }
 
@@ -211,12 +213,15 @@ final class Answers {
         });
         if (isOneChange) {
             HistoryEntry entry = JsonReader.read(
-                    body, JsonReader.MAX_ANSWER_DEPTH, in -> read.records.entry(in, collection));
-            List<RecordChange> states = needed(read.states).array(MAX_ENTRIES, read.records::change);
+                    body, JsonReader.MAX_ANSWER_DEPTH, in -> read.records.entry(in, collection, true));
+            List<RecordChange> states = needed(read.states).array(MAX_ENTRIES, in -> read.records.change(in, false));
             return new History(List.of(entry), states, read.more, requestId);
         }
+        if (read.states != null) {
+            read.states.skip();
+        }
         List<HistoryEntry> changes =
-                needed(read.changes).array(MAX_ENTRIES, in -> read.records.entry(in, collection));
+                needed(read.changes).array(MAX_ENTRIES, in -> read.records.entry(in, collection, false));
         return new History(changes, List.of(), read.more, requestId);
     }
 
@@ -283,7 +288,7 @@ final class Answers {
                 take();
                 Function<JsonReader, Object> read = fields.get(field);
                 if (read == null) {
-                    read = field.equals("id") ? JsonReader::id : Values.reader("json");
+                    read = field.equals("id") ? JsonReader::id : JsonReader::json;
                 }
                 record.put(field, in.isNull() ? null : read.apply(in));
             });
@@ -303,7 +308,8 @@ final class Answers {
             return new State(record(in, collection), false);
         }
 
-        RecordChange change(JsonReader in) {
+        /** Without its id, a record is a new one in a dry run, for a role that must not know the next id. */
+        RecordChange change(JsonReader in, boolean isDryRun) {
             var read = new Object() {
                 String collection;
                 Long id;
@@ -320,8 +326,12 @@ final class Answers {
                 }
             });
             String collection = needed(read.collection);
-            return new RecordChange(collection, needed(read.id), state(needed(read.before), collection),
-                    state(needed(read.after), collection));
+            State before = state(needed(read.before), collection);
+            State after = state(needed(read.after), collection);
+            if (read.id == null && isDryRun && before.equals(State.NONE)) {
+                return new RecordChange(collection, OptionalLong.empty(), before, after);
+            }
+            return new RecordChange(collection, OptionalLong.of(needed(read.id)), before, after);
         }
 
         Defaults defaults(JsonReader in) {
@@ -342,7 +352,8 @@ final class Answers {
             return new Defaults(collection, needed(read.id), record(needed(read.record), collection));
         }
 
-        HistoryEntry entry(JsonReader in, String collection) {
+        /** Reads a change. When the change is the whole answer, its records are in it too, for another reader. */
+        HistoryEntry entry(JsonReader in, String collection, boolean isWhole) {
             var read = new Object() {
                 long change;
                 Instant at;
@@ -365,7 +376,13 @@ final class Answers {
                     case "schema" -> read.isSchema = in.bool();
                     case "before" -> read.before = state(in, collection);
                     case "after" -> read.after = state(in, collection);
-                    default -> in.skip();
+                    default -> {
+                        if (isWhole && name.equals("states")) {
+                            in.pass();
+                        } else {
+                            in.skip();
+                        }
+                    }
                 }
             });
             if (read.change == 0) {

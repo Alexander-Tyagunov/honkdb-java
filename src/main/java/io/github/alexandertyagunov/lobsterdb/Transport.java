@@ -257,9 +257,14 @@ final class Transport implements AutoCloseable {
         // Below 400 there is no error in the body. After 101, the body is the connection itself, without an end.
         if (status >= 400 && isFromApi(head)) {
             facts = new Facts(call.operation, status, "", idOf(head), ServerText.NONE);
+            byte[] body = {};
             try {
-                facts = withDetails(facts, wire.body(head, MAX_ERROR));
+                body = wire.body(head, MAX_ERROR);
+                facts = withDetails(facts, body);
             } catch (IOException | Wrong e) {
+                if (JsonReader.hasRepeatedNames(body)) {
+                    return sent(call, new Failure(LobsterException.repeatedName(facts), NEVER));
+                }
                 // Without a code, the error is not one of the API.
             }
         }
@@ -272,7 +277,7 @@ final class Transport implements AutoCloseable {
         if (!savedNothing && !call.isRead) {
             return new Failure(error.asUnknownOutcome(), NEVER);
         }
-        return new Failure(error, status == 429 || status == 502 || status == 503 ? retryAfter(head) : NEVER);
+        return new Failure(error, status == 429 || status == 503 ? retryAfter(head) : NEVER);
     }
 
     private static LobsterException error(Facts facts, String reason) {
@@ -291,10 +296,11 @@ final class Transport implements AutoCloseable {
         return new LobsterException.Protocol(facts, reason);
     }
 
-    private static long retryAfter(Head head) {
+    /** The time that the server asks for. Without one, the server does not ask for another try. */
+    static long retryAfter(Head head) {
         String seconds = head.one("retry-after");
         return seconds.matches("[0-9]{1,5}")
-                ? Math.min(TimeUnit.SECONDS.toMillis(Long.parseLong(seconds)), MAX_RETRY_AFTER) : 0;
+                ? Math.min(TimeUnit.SECONDS.toMillis(Long.parseLong(seconds)), MAX_RETRY_AFTER) : NEVER;
     }
 
     /** Adds the error of the API. Without a code it is not one, and nothing changes. */

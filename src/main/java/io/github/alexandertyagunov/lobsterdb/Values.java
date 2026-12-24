@@ -336,6 +336,7 @@ final class Values {
             case "timestamp" -> in -> time(in.string(), Instant::parse);
             case "appointment" -> in -> time(in.string(), Values::appointment);
             case "file" -> Values::file;
+            case "json" -> JsonReader::storedJson;
             default -> JsonReader::json;
         };
     }

@@ -48,6 +48,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
@@ -185,6 +186,7 @@ final class SecurityTest {
                 fails(onWrite, "write", () -> client.write(INSERT));
             }
         }
+        noMarks("transport", new Transport(Address.parse("http://127.0.0.1"), TOKEN, 1, 1, null));
         for (Object object : dataObjects()) {
             noMarks(object.getClass().getSimpleName(), object);
         }
@@ -195,7 +197,7 @@ final class SecurityTest {
         Json json = new Json(VALUE);
         Map<String, Object> record = Map.of(VALUE, VALUE);
         State state = new State(record, false);
-        RecordChange change = new RecordChange(VALUE, 1, state, state);
+        RecordChange change = new RecordChange(VALUE, OptionalLong.of(1), state, state);
         Defaults defaults = new Defaults(VALUE, 1, record);
         HistoryEntry entry = new HistoryEntry(1, Instant.EPOCH, VALUE, VALUE, 0, 1, false, state, state);
         Stats stats = new Stats(VALUE, 1, 1, false, Duration.ZERO);
@@ -334,14 +336,16 @@ final class SecurityTest {
             }
         }
         equal("files", new TreeSet<>(List.of("""
-                .gitignore LICENSE README.md scripts/check.sh src/example/java/FilesExample.java src/example/java/QueryExample.java
-                src/example/java/WriteExample.java src/main/java/Address.java src/main/java/Answers.java
+                .gitignore LICENSE README.md scripts/check.sh src/example/java/FilesExample.java
+                src/example/java/QueryExample.java src/example/java/WriteExample.java
+                src/main/java/Address.java src/main/java/Answers.java
                 src/main/java/Client.java src/main/java/Connections.java src/main/java/JsonReader.java
                 src/main/java/LobsterException.java src/main/java/Transport.java src/main/java/Types.java
                 src/main/java/Values.java src/main/java/Watch.java src/main/java/Wire.java
                 src/main/java/module-info.java src/test/java/ConnectionTest.java
                 src/test/java/ContractTest.java src/test/java/FakeServer.java
-                src/test/java/HttpTest.java src/test/java/ProcessTest.java src/test/java/SecurityTest.java
+                src/test/java/HttpTest.java src/test/java/NamesTest.java
+                src/test/java/ProcessTest.java src/test/java/SecurityTest.java
                 src/test/java/ServerTest.java src/test/java/Tests.java src/test/java/TlsTest.java
                 src/test/java/ValuesTest.java""".split("\\s+"))), new TreeSet<>(files));
         String module = Files.readString(Path.of("src/main/java/module-info.java"));

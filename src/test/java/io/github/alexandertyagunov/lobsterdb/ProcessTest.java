@@ -248,6 +248,38 @@ final class ProcessTest {
                 refuses(entry.getKey(), body, row.call);
             }
             names();
+            limits();
+        }
+
+        /** Answers that are good but for their size. */
+        private static void limits() {
+            String empty = "{\"columns\":[],\"types\":[],\"rows\":[[]";
+            for (int rows : List.of(100_000, 100_001)) {
+                byte[] body = (empty + ",[]".repeat(rows - 1) + "],\"stats\":{\"rows\":" + rows
+                        + ",\"truncated\":false}}").getBytes(StandardCharsets.US_ASCII);
+                check(rows + " rows", rows == 100_000, () -> Answers.result(body, ""));
+            }
+            for (int records : List.of(99, 100)) {
+                // Each record has 10,000 fields, and the types count too.
+                StringBuilder fields = new StringBuilder("{\"0\":null");
+                for (int i = 1; i < 10_000; i++) {
+                    fields.append(",\"").append(Integer.toString(i, 36)).append("\":null");
+                }
+                String record = "{\"collection\":\"a\",\"id\":\"1\",\"before\":null,\"after\":" + fields + "}}";
+                byte[] body = ("{\"more\":0,\"types\":{\"a\":{}},\"records\":[" + record
+                        + ("," + record).repeat(records - 1) + "]}").getBytes(StandardCharsets.US_ASCII);
+                check(records + " records", records == 99, () -> Answers.dryRun(body, ""));
+            }
+        }
+
+        private static void check(String name, boolean isGood, Runnable read) {
+            boolean isRead = true;
+            try {
+                read.run();
+            } catch (JsonReader.Wrong e) {
+                isRead = false;
+            }
+            equal(name, isGood, isRead);
         }
 
         private static void refuses(String name, byte[] body, String kind) throws Exception {

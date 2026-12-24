@@ -34,6 +34,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
 
 /** Tests with the program in LOBSTER_BIN, and the examples. */
@@ -56,18 +57,28 @@ final class ServerTest {
         }
 
         RealServer(boolean isDemo, String... options) throws Exception {
+            this(isDemo, List.of(), options);
+        }
+
+        /** Runs a command of the program on the database before the server starts. */
+        RealServer(boolean isDemo, List<String> command, String... options) throws Exception {
             program = System.getenv().getOrDefault("LOBSTER_BIN", "");
             if (program.isEmpty()) {
                 throw new Skipped("LOBSTER_BIN is not set");
             }
             run(isDemo ? "demo" : "new", database.toString());
+            if (!command.isEmpty()) {
+                List<String> all = new ArrayList<>(command);
+                all.add(1, database.toString());
+                run(all.toArray(String[]::new));
+            }
             try (ServerSocket free = FakeServer.listen("127.0.0.1", 0)) {
                 port = free.getLocalPort();
             }
-            List<String> command = new ArrayList<>(List.of(program, "serve", database.toString(), "--listen",
+            List<String> serve = new ArrayList<>(List.of(program, "serve", database.toString(), "--listen",
                     "127.0.0.1:" + port, "--backup-dir", folder.toString()));
-            command.addAll(List.of(options));
-            ProcessBuilder builder = new ProcessBuilder(command).directory(folder.toFile())
+            serve.addAll(List.of(options));
+            ProcessBuilder builder = new ProcessBuilder(serve).directory(folder.toFile())
                     .redirectErrorStream(true).redirectOutput(log.toFile());
             builder.environment().clear();
             process = builder.start();
@@ -283,6 +294,62 @@ final class ServerTest {
                         List.of(Change.insert("products", Map.of("number", 1, "weight", 1)))));
                 equal("records", 1, client.query("products | select id").rows().size());
             }
+        }
+    }
+
+    /**
+     * The relay changes one letter in the answers of the server. A value that a person typed in the app can have a
+     * name twice, but the server refuses it in a request.
+     */
+    @Test
+    static void server_sdk14_JsonWithRepeatedNames() throws Exception {
+        try (RealServer server = new RealServer(); var relay = new FakeServer.Relay(server.port, "\"xb\"", "\"xa\"")) {
+            // Each level is an object and a list, so a request has 63 levels.
+            int levels = 29;
+            List<String> sent = List.of("{\"xa\":[1,2],\"xb\":2}",
+                    "{\"xa\":1,\"xb\":[".repeat(levels) + "]}".repeat(levels));
+            String token = server.token("admin");
+            try (Client direct = new Client("http://127.0.0.1:" + server.port, token);
+                    Client client = new Client(relay.address(), token)) {
+                var saved = direct.write(List.of(
+                        Change.operation("create_collection", Map.of("collection", "things", "fields",
+                                List.of(field("n", "int"), field("more", "json")))),
+                        Change.insert("things", Map.of("n", 1, "more", new Json(sent.get(0)))),
+                        Change.insert("things", Map.of("n", 2, "more", new Json(sent.get(1))))));
+                var rows = client.query("things | sort n | select more").rows();
+                var dry = client.dryRun(List.of(Change.delete("things", 1), Change.delete("things", 2))).records();
+                var history = client.history(HistoryRequest.ofChange(saved.change())).records();
+                for (int i = 0; i < sent.size(); i++) {
+                    Json want = new Json(sent.get(i).replace("xb", "xa"));
+                    equal("query " + i, want, rows.get(i).get(0));
+                    equal("dry run " + i, want, dry.get(i).before().record().get("more"));
+                    equal("history " + i, want, history.get(i).after().record().get("more"));
+                }
+                fails(LobsterException.Request.class, "repeated name in a request", () -> client.write(
+                        List.of(Change.update("things", 1, Map.of("more", new Json("{\"a\":1,\"a\":2}"))))));
+            }
+        }
+    }
+
+    /** Uses a token that must not learn which id would be the next. */
+    @Test
+    static void server_RoleOfTheDatabase() throws Exception {
+        List<String> role = List.of("role", "sales", "write products");
+        try (RealServer server = new RealServer(true, role); Client admin = server.client("admin");
+                Client sales = server.client("sales")) {
+            List<Change> changes = List.of(Change.insert("products", Map.of("name", "Lamp")),
+                    Change.update("products", 1, Map.of("name", "Chair")));
+            for (Client client : List.of(admin, sales)) {
+                var records = client.dryRun(changes).records();
+                equal("records", 2, records.size());
+                // A server from before this rule sends an id to each token.
+                isTrue("the id of the new record", records.get(0).id().isPresent() || client == sales);
+                equal("the id of the changed record", OptionalLong.of(1), records.get(1).id());
+            }
+            var saved = sales.write(changes);
+            isTrue("write", saved.insertedIds().size() == 1 && saved.change() == 0 && saved.triggers() == null);
+            refused(400, "unknown_name", () -> sales.query("customers"));
+            fails(LobsterException.Auth.class, "history", () -> sales.history(HistoryRequest.latest(1)));
         }
     }
 

@@ -175,7 +175,7 @@ final class FakeServer implements AutoCloseable {
         return line.substring(0, line.length() - 1);
     }
 
-    /** Sends each request to another port of this computer with one text changed, and the answers back. */
+    /** Sends each request to another port of this computer and each answer back, both with one text changed. */
     static final class Relay implements AutoCloseable {
         private final ServerSocket listener = listen("127.0.0.1", 0);
 
@@ -186,7 +186,7 @@ final class FakeServer implements AutoCloseable {
                         Socket client = listener.accept();
                         Socket server = new Socket("127.0.0.1", port);
                         FakeServer.start(() -> copy(client, server, from, to));
-                        FakeServer.start(() -> copy(server, client, "", ""));
+                        FakeServer.start(() -> copy(server, client, from, to));
                     } catch (IOException e) {
                         return;
                     }
@@ -200,7 +200,7 @@ final class FakeServer implements AutoCloseable {
                 InputStream in = from.getInputStream();
                 for (int n = in.read(buffer); n > 0; n = in.read(buffer)) {
                     String part = new String(buffer, 0, n, StandardCharsets.ISO_8859_1);
-                    write(to.getOutputStream(), text.isEmpty() ? part : part.replace(text, other));
+                    write(to.getOutputStream(), part.replace(text, other));
                 }
             } catch (IOException e) {
                 // One side closed the connection.

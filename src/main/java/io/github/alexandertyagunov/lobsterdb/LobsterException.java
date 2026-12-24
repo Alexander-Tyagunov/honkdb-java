@@ -83,7 +83,8 @@ public abstract sealed class LobsterException extends RuntimeException {
 
     /**
      * The reason for programs, such as "not_unique". It is empty when the answer does not come from the API. The
-     * server can have codes that are not in its documentation yet.
+     * server can have codes that are not in its documentation yet. "repeated_name" comes from the client: an object
+     * in the answer has a name twice.
      */
     public String code() {
         return code;
@@ -160,6 +161,12 @@ public abstract sealed class LobsterException extends RuntimeException {
 
     static Request refuse(String reason) {
         return new Request(Facts.of(""), reason);
+    }
+
+    /** Two programs can read such an answer in two ways, so the client does not use any part of it. */
+    static Protocol repeatedName(Facts facts) {
+        return new Protocol(new Facts(facts.operation, facts.status, "repeated_name", facts.requestId, ServerText.NONE),
+                "an object in the answer has a name twice");
     }
 
     static Protocol notLobster(String operation) {

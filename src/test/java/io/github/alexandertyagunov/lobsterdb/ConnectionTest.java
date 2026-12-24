@@ -241,11 +241,11 @@ final class ConnectionTest {
                     throw new NoClassDefFoundError(VALUE);
                 })) {
             for (String operation : List.of("write", "upload")) {
-                var error = fails(UNKNOWN, operation, () -> Client.written(operation, defect));
+                var error = fails(UNKNOWN, operation, () -> Client.written(operation, new byte[0], defect));
                 equal("operation", operation, error.operation());
                 fails(UNKNOWN, operation, () -> guarded(operation, false, defect));
             }
-            fails(PROTOCOL, "read", () -> Client.read("query", defect));
+            fails(PROTOCOL, "read", () -> Client.read("query", new byte[0], defect));
             fails(PROTOCOL, "read", () -> guarded("query", true, defect));
         }
         OutOfMemoryError full = new OutOfMemoryError("test");
@@ -253,7 +253,7 @@ final class ConnectionTest {
             throw full;
         };
         for (Tests.Action call : List.<Tests.Action>of(
-                () -> Client.written("write", noMemory), () -> guarded("upload", false, noMemory))) {
+                () -> Client.written("write", new byte[0], noMemory), () -> guarded("upload", false, noMemory))) {
             try {
                 call.run();
             } catch (OutOfMemoryError e) {

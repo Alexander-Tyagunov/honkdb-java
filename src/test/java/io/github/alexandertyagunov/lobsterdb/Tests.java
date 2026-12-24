@@ -35,8 +35,8 @@ final class Tests {
     static final String ID = "0123456789abcdef0123456789abcdef";
 
     private static final List<Class<?>> CLASSES = List.of(
-            ConnectionTest.class, ContractTest.class, HttpTest.class, ProcessTest.class, SecurityTest.class,
-            ServerTest.class, TlsTest.class, ValuesTest.class);
+            ConnectionTest.class, ContractTest.class, HttpTest.class, NamesTest.class, ProcessTest.class,
+            SecurityTest.class, ServerTest.class, TlsTest.class, ValuesTest.class);
 
     private Tests() {}
 

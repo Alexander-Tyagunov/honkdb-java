@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalLong;
 
 /**
  * The data that a {@link Client} takes and returns. The names can change until the first release.
@@ -151,7 +152,10 @@ public final class Types {
         }
     }
 
-    /** JSON as text. It is only checked when the client sends it. */
+    /**
+     * JSON as text. It is only checked when the client sends it. A value from the server can have a name twice in an
+     * object, because the server keeps what a person wrote. Many JSON libraries then use only the last one.
+     */
     public record Json(String text) {
         public Json {
             Objects.requireNonNull(text, "text");
@@ -288,11 +292,15 @@ public final class Types {
         }
     }
 
-    /** A record before and after a change. */
-    public record RecordChange(String collection, long id, State before, State after) {
+    /**
+     * A record before and after a change.
+     *
+     * @param id is empty only for a new record in a dry run, when the role of the token must not know the next id
+     */
+    public record RecordChange(String collection, OptionalLong id, State before, State after) {
         @Override
         public String toString() {
-            return "RecordChange(" + id + ")";
+            return "RecordChange(" + (id.isPresent() ? id.getAsLong() : "new") + ")";
         }
     }
 

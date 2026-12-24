@@ -2,8 +2,10 @@ package io.github.alexandertyagunov.lobsterdb;
 
 import static io.github.alexandertyagunov.lobsterdb.LobsterException.notLobster;
 import static io.github.alexandertyagunov.lobsterdb.LobsterException.refuse;
+import static io.github.alexandertyagunov.lobsterdb.LobsterException.repeatedName;
 
 import io.github.alexandertyagunov.lobsterdb.JsonReader.Wrong;
+import io.github.alexandertyagunov.lobsterdb.LobsterException.Facts;
 import io.github.alexandertyagunov.lobsterdb.Transport.Answer;
 import io.github.alexandertyagunov.lobsterdb.Transport.Call;
 import io.github.alexandertyagunov.lobsterdb.Types.Backup;
@@ -201,7 +203,7 @@ public final class Client implements AutoCloseable {
         } catch (LobsterException e) {
             throw e.locateIn(query.text());
         }
-        return read("query", () -> Answers.result(answer.body(), answer.requestId()));
+        return read("query", answer.body(), () -> Answers.result(answer.body(), answer.requestId()));
     }
 
     /** Saves all changes, or none of them. It returns when they are on the disk. */
@@ -218,7 +220,7 @@ public final class Client implements AutoCloseable {
         // The caller can change the list while the call runs.
         List<Change> all = List.copyOf(changes);
         Answer answer = transport.send(post("write", "/v1/write", writeRequest(all, reason), false, false));
-        return written("write", () -> Answers.written(answer.body(), all.size(), answer.requestId()));
+        return written("write", answer.body(), () -> Answers.written(answer.body(), all.size(), answer.requestId()));
     }
 
     /** Checks the changes and shows what they would do. It saves nothing. */
@@ -227,10 +229,10 @@ public final class Client implements AutoCloseable {
         request.put("dry_run", true);
         Answer answer = transport.send(post("dry run", "/v1/write", request, true, false));
         // A server that does not know dry_run has perhaps saved the changes.
-        if (!read("dry run", () -> Answers.isDryRun(answer.body()))) {
+        if (!read("dry run", answer.body(), () -> Answers.isDryRun(answer.body()))) {
             throw notLobster("dry run").asUnknownOutcome();
         }
-        return read("dry run", () -> Answers.dryRun(answer.body(), answer.requestId()));
+        return read("dry run", answer.body(), () -> Answers.dryRun(answer.body(), answer.requestId()));
     }
 
     private static Map<String, Object> writeRequest(List<Change> changes, String reason) {
@@ -274,7 +276,7 @@ public final class Client implements AutoCloseable {
             }
         });
         Answer answer = transport.send(post("history", "/v1/history", request, true, true));
-        return read("history",
+        return read("history", answer.body(),
                 () -> Answers.history(answer.body(), part.collection(), part.change() > 0, answer.requestId()));
     }
 
@@ -296,7 +298,7 @@ public final class Client implements AutoCloseable {
         }
         Answer answer = transport.send(new Call("upload", "PUT", target, file.content(), type,
                 Values.encode(file.name()), Transport.JSON, MAX_RESPONSE, true, false, false, false));
-        return written("upload", () -> Answers.uploaded(answer.body()));
+        return written("upload", answer.body(), () -> Answers.uploaded(answer.body()));
     }
 
     /**
@@ -305,7 +307,7 @@ public final class Client implements AutoCloseable {
      */
     public StoredFile downloadFile(FilePlace place) {
         Answer answer = transport.send(get("download", target(place), Transport.BYTES, MAX_FILE, true));
-        return read("download", () -> new StoredFile(
+        return read("download", NOTHING, () -> new StoredFile(
                 Values.downloadName(answer.head().one("content-disposition")), answer.body(), answer.requestId()));
     }
 
@@ -321,7 +323,7 @@ public final class Client implements AutoCloseable {
     public Backup backup() {
         Answer answer = transport.send(new Call("backup", "POST", "/v1/backup", NOTHING, "", "", Transport.JSON,
                 MAX_RESPONSE, false, false, false, false));
-        return written("backup", () -> Answers.backup(answer.body(), answer.requestId()));
+        return written("backup", answer.body(), () -> Answers.backup(answer.body(), answer.requestId()));
     }
 
     /** Returns while the server runs, and throws an error when it does not. It does not send the token. */
@@ -358,11 +360,12 @@ public final class Client implements AutoCloseable {
                 isRead, canRepeat, false);
     }
 
-    static <T> T read(String operation, Supplier<T> answer) {
+    /** Reads a part of an answer. The body is only for the reason when the part is wrong. */
+    static <T> T read(String operation, byte[] body, Supplier<T> answer) {
         try {
             return answer.get();
         } catch (Wrong e) {
-            throw notLobster(operation);
+            throw JsonReader.hasRepeatedNames(body) ? repeatedName(Facts.of(operation)) : notLobster(operation);
         } catch (OutOfMemoryError e) {
             throw e;
         } catch (RuntimeException | Error e) {
@@ -371,9 +374,9 @@ public final class Client implements AutoCloseable {
     }
 
     /** Reads the answer to a call that can have saved something. */
-    static <T> T written(String operation, Supplier<T> answer) {
+    static <T> T written(String operation, byte[] body, Supplier<T> answer) {
         try {
-            return read(operation, answer);
+            return read(operation, body, answer);
         } catch (LobsterException.Protocol e) {
             throw e.asUnknownOutcome();
         }

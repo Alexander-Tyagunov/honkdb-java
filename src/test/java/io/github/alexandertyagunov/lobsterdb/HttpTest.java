@@ -17,6 +17,7 @@ import io.github.alexandertyagunov.lobsterdb.Tests.Test;
 import io.github.alexandertyagunov.lobsterdb.Types.NewFile;
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -255,7 +256,7 @@ final class HttpTest {
 
     @Test
     static void sdk13_ReadsAreRepeatedAtMostTwice() throws Exception {
-        try (FakeServer fake = FakeServer.sending("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");
+        try (FakeServer fake = FakeServer.sending("HTTP/1.1 503 Busy\r\nRetry-After: 0\r\nContent-Length: 0\r\n\r\n");
                 Client client = new Client(fake.address(), TOKEN)) {
             fails(LobsterException.Busy.class, "describe", client::describe);
             equal("describe", 3, fake.requests.getAndSet(0));
@@ -282,6 +283,22 @@ final class HttpTest {
                 equal("requests before the interruption", 1, fake.requests.get());
             }
         }
+    }
+
+    /** A wrong value of the server must not hold the caller for long. */
+    @Test
+    static void sdk13_LongestWait() {
+        Map<String, Long> table = Map.of("0", 0L, "5", 5000L, "10", 10_000L, "11", 10_000L, "99999", 10_000L);
+        table.forEach((seconds, want) -> equal(seconds, want,
+                Transport.retryAfter(new Wire.Head(503, Map.of("retry-after", List.of(seconds))))));
+    }
+
+    @Test
+    static void sdk11_LinesOfAHead() {
+        for (String line : List.of("A: b\r\nC: d", "A: b\n", "A: b\r", "A: \u0000", "A: \u00fc", "A: \u007f")) {
+            fails(LobsterException.Request.class, "line", () -> Wire.bytes(List.of("GET / HTTP/1.1", line)));
+        }
+        equal("head", "A: b\r\n\r\n", new String(Wire.bytes(List.of("A: b")), StandardCharsets.US_ASCII));
     }
 
     @Test
