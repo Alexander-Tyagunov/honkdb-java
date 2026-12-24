@@ -239,6 +239,8 @@ final class FakeServer implements AutoCloseable {
         stop();
         Socket holder = new Socket();
         try (ServerSocket other = listen(listener.getInetAddress().getHostAddress(), 0)) {
+            // The port can have closed connections that the system still remembers.
+            holder.setReuseAddress(true);
             holder.bind(address);
             holder.connect(other.getLocalSocketAddress());
         }
