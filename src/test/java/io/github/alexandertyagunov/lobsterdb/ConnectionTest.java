@@ -204,8 +204,10 @@ final class ConnectionTest {
                 var error = fails(UNKNOWN, "timeout", () -> call.run(client));
                 isTrue("the text names the timeout", error.getMessage().contains("in time"));
             }
-            try (FakeServer fake = FakeServer.sending(""); Client client = new Client(fake.address(), TOKEN)) {
-                fails(UNKNOWN, "closed connection", () -> call.run(client));
+            try (FakeServer fake = new FakeServer((request, out) -> false);
+                    Client client = new Client(fake.address(), TOKEN)) {
+                var error = fails(UNKNOWN, "closed connection", () -> call.run(client));
+                isTrue("the text names the connection", error.getMessage().contains("the connection broke"));
             }
             try (FakeServer fake = new FakeServer(silent); Client client = new Client(fake.address(), TOKEN)) {
                 Thread caller = Thread.currentThread();
