@@ -155,13 +155,13 @@ final class NamesTest {
     @Test
     static void sdk14_RepeatedNamesInAnError() throws Exception {
         for (int status : List.of(400, 409, 503)) {
-            for (String body : List.of("{\"error\":{\"code\":\"in_progress\",\"code\":\"not_unique\"}}",
-                    "{\"error\":{\"code\":\"in_progress\",\"\\u0063ode\":\"not_unique\"}}",
+            for (String body : List.of("{\"error\":{\"code\":\"internal\",\"code\":\"not_unique\"}}",
+                    "{\"error\":{\"code\":\"internal\",\"\\u0063ode\":\"not_unique\"}}",
                     "{\"error\":{\"code\":\"not_unique\",\"new\":" + TWICE + "}}",
-                    "{\"error\":{\"code\":\"not_unique\"},\"error\":{\"code\":\"in_progress\"}}",
+                    "{\"error\":{\"code\":\"not_unique\"},\"error\":{\"code\":\"internal\"}}",
                     "{\"error\":{\"code\":\"not_unique\"},\"new\":[" + TWICE + "]}",
                     // These two names are different, but another program could take the second one for the code.
-                    "{\"error\":{\"code\":\"in_progress\",\"Code\":\"not_unique\"}}")) {
+                    "{\"error\":{\"code\":\"internal\",\"Code\":\"not_unique\"}}")) {
                 boolean isTwice = !body.contains("Code");
                 String headers = "Lobster-Request-Id: " + ID + "\r\nRetry-After: 0\r\n";
                 try (FakeServer fake = FakeServer.sending(FakeServer.answer(status, "application/json", headers, body));

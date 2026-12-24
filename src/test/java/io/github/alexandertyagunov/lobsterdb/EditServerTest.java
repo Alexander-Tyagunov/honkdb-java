@@ -36,7 +36,7 @@ final class EditServerTest {
     private EditServerTest() {}
 
     /** Makes a collection. The kinds have a name and a type for each field. */
-    private static Change collection(String name, String... kinds) {
+    static Change collection(String name, String... kinds) {
         List<Map<String, String>> fields = new ArrayList<>();
         for (int i = 0; i < kinds.length; i += 2) {
             fields.add(Map.of("name", kinds[i], "type", kinds[i + 1]));
@@ -44,7 +44,7 @@ final class EditServerTest {
         return Change.operation("create_collection", Map.of("collection", name, "fields", fields));
     }
 
-    private static Object one(Client client, String query) {
+    static Object one(Client client, String query) {
         return client.query(query).rows().get(0).get(0);
     }
 
@@ -128,7 +128,7 @@ final class EditServerTest {
     }
 
     /** Sends a request to the server, and returns the bytes of the answer. */
-    private static byte[] pass(int port, FakeServer.Request request) throws Exception {
+    static byte[] pass(int port, FakeServer.Request request) throws Exception {
         ByteArrayOutputStream all = new ByteArrayOutputStream();
         Map<String, String> headers = new HashMap<>(request.headers());
         headers.put("host", "127.0.0.1:" + port);
@@ -192,8 +192,12 @@ final class EditServerTest {
     @Test
     static void server_EditExactValues() throws Exception {
         List<Map<String, Object>> records = new ArrayList<>(List.of(Map.of()));
-        // Larger floats, and random ones of all sizes, follow with a later version of the server.
-        for (double f : new double[] {0, 0.1, 0.1 + 0.2, 1e21, 1e-7, 5e-324, 1e308, -1.5, 123456789012345680.0}) {
+        for (double f : new double[] {0, -0.0, 0.1, 0.1 + 0.2, 1e21, 1e-7, 1e308, -1.5, 123456789012345680.0,
+            9007199254740993.0, 0.9452706955539223, 0.19688968915087834, 1.7e308, Double.MAX_VALUE, -Double.MAX_VALUE,
+            Double.MIN_VALUE, Double.MIN_NORMAL, 2.225073858507201e-308,
+            // An earlier server changed the last digit of these.
+            -1.275675301505122e+203, 6.357092755222453e+265, -3.624293268689899e+41, 6.204982911627782e+40,
+            -7.482199990601611e+257, 2.0360972453020873e+228}) {
             records.add(Map.of("f", f));
         }
         for (String d : List.of("0", "-0.000000001", "99999999999999999999999999999.999999999", "24.50")) {
@@ -222,6 +226,11 @@ final class EditServerTest {
                 Map<String, Object> record = new HashMap<>(values);
                 record.put("n", 0);
                 long id = client.write(List.of(Change.insert("all", record))).insertedIds().get(0).orElseThrow();
+                if (values.get("f") instanceof Double f) {
+                    // equals of Double also compares the sign of 0.
+                    equal("float", f, client.query("all | where id = $id | select f", Map.of("id", id))
+                            .rows().get(0).get(0));
+                }
                 AtomicInteger runs = new AtomicInteger();
                 client.edit("all", id, fields, old -> {
                     runs.incrementAndGet();

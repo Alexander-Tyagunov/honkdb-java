@@ -70,7 +70,7 @@ final class ContractTest {
                 new Outcome(404, Marks.BOTH, "record_not_found", request, request),
                 new Outcome(408, Marks.BOTH, "request_timeout", timeout, timeout),
                 new Outcome(409, Marks.BOTH, "not_unique", request, request),
-                new Outcome(409, Marks.BOTH, "in_progress", unknown, request),
+                new Outcome(409, Marks.BOTH, "key_reused", request, request),
                 new Outcome(409, Marks.BOTH, "a_new_code", request, request),
                 new Outcome(413, Marks.BOTH, "request_too_large", request, request),
                 new Outcome(421, Marks.BOTH, "wrong_host", request, request),

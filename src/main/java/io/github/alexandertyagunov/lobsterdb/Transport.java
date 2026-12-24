@@ -314,8 +314,7 @@ final class Transport implements AutoCloseable {
         // Only an answer of the API with a code tells that a write saved nothing. A proxy can send each of these
         // after it passed the request on.
         boolean hasCode = !facts.code().isEmpty();
-        boolean savedNothing = hasCode && (status < 500 && !facts.code().equals("in_progress")
-                || status == 503 || status == 507);
+        boolean savedNothing = hasCode && (status < 500 || status == 503 || status == 507);
         LobsterException error = error(facts, hasCode ? "" : NOT_FROM_API);
         if (!savedNothing && !call.isRead) {
             return new Failure(error.asUnknownOutcome(), NEVER);
