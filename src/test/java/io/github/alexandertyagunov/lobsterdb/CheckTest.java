@@ -82,7 +82,7 @@ final class CheckTest {
         equal(name + ": status", 0, error.status());
         equal(name + ": ID", "", error.requestId());
         equal(name + ": text of the server", "", error.serverMessage());
-        isTrue(name + ": version of the server", error.getMessage().contains(Transport.MIN_SERVER));
+        isTrue(name + ": what the server needs", error.getMessage().contains(Transport.CHECK));
     }
 
     @Test
@@ -193,6 +193,47 @@ final class CheckTest {
 
     private static void isOk(Wire wire) throws Exception {
         equal("answer", "ok", new String(wire.body(wire.head(), 10), StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Checks when the client asks a second time: r is a right answer, b a broken connection, w a wrong value and s a
+     * busy server. For ready, a busy server is an answer.
+     */
+    @Test
+    static void sdk13_HealthAndReady() throws Exception {
+        for (String test : List.of("ready r true 1", "ready br true 2", "ready bbr true 3", "ready bbbr Connection 3",
+                "ready wr true 2", "ready wwr Protocol 2", "ready sr false 1", "ready bsr false 2",
+                "health br true 2", "health wr true 2", "health wwr Protocol 2", "health sr true 2",
+                "health sssr Busy 3")) {
+            String[] parts = test.split(" ");
+            Queue<String> checks = new ConcurrentLinkedQueue<>();
+            FakeServer.Handler handler = (request, echo) -> {
+                String check = request.header("lobster-request-check");
+                checks.add(check);
+                char kind = parts[1].charAt(Math.min(checks.size(), parts[1].length()) - 1);
+                if (kind == 'b') {
+                    return false;
+                }
+                String headers = line(kind == 'w' ? other(check) : check);
+                return write(FakeServer.raw(echo), kind != 's' ? answer(200, "text/plain", headers, "ok")
+                        : answer(503, "application/json", headers + "Retry-After: 0\r\n",
+                                "{\"error\":{\"code\":\"busy\",\"message\":\"a\"}}"));
+            };
+            try (FakeServer fake = new FakeServer(handler); Client client = new Client(fake.address(), TOKEN)) {
+                String got = "true";
+                try {
+                    if (parts[0].equals("ready")) {
+                        got = String.valueOf(client.ready());
+                    } else {
+                        client.health();
+                    }
+                } catch (LobsterException e) {
+                    got = e.getClass().getSimpleName();
+                }
+                equal(test, parts[2], got);
+                equal(test + ": requests", Integer.valueOf(parts[3]), checks.size());
+            }
+        }
     }
 
     @Test

@@ -173,8 +173,8 @@ public abstract sealed class LobsterException extends RuntimeException {
     /** The answer can be for another request, so the error has no part of it. */
     static Protocol wrongCheck(String operation) {
         return new Protocol(new Facts(operation, 0, "request_check_failed", "", ServerText.NONE),
-                "the answer has no proof that it is for this request. This needs a server of version "
-                        + Transport.MIN_SERVER + " or later");
+                "the answer has no proof that it is for this request. This needs a server that "
+                        + "sends the header " + Transport.CHECK + " back");
     }
 
     static Protocol notLobster(String operation) {

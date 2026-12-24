@@ -333,13 +333,13 @@ public final class Client implements AutoCloseable {
     }
 
     /**
-     * Returns true when the server can answer queries. It does not send the token, and it does not repeat the call:
-     * "not ready" is an answer.
+     * Returns true when the server can answer queries. It does not send the token. "Not ready" is an answer, so the
+     * client does not wait and ask again.
      */
     public boolean ready() {
         try {
-            transport.send(new Call("ready", "GET", "/readyz", NOTHING, "", "", Transport.TEXT, 1024, false, true,
-                    false, true));
+            transport.send(new Call("ready", "GET", Transport.READY, NOTHING, "", "", Transport.TEXT, 1024, false,
+                    true, true, true));
             return true;
         } catch (LobsterException.Busy e) {
             return false;

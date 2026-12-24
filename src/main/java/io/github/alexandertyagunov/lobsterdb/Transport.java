@@ -33,12 +33,9 @@ final class Transport implements AutoCloseable {
      * This header has a random value in each request, and the server sends it back. So an answer to another request,
      * from a server or a proxy with a defect, is found. It does not show who the server is: TLS does that.
      */
-    private static final String CHECK = "Lobster-Request-Check";
-    /**
-     * The first version of the server that sends the value back.
-     * BEFORE THE FIRST PUSH: put the version here.
-     */
-    static final String MIN_SERVER = "VERSION";
+    static final String CHECK = "Lobster-Request-Check";
+    /** The question if the server is busy, so this answer is not a reason for another try. */
+    static final String READY = "/readyz";
     private static final String NOT_FROM_API = "the answer does not come from the API of LobsterDB";
 
     /**
@@ -313,7 +310,8 @@ final class Transport implements AutoCloseable {
         if (!savedNothing && !call.isRead) {
             return new Failure(error.asUnknownOutcome(), NEVER);
         }
-        return new Failure(error, status == 429 || status == 503 ? retryAfter(head) : NEVER);
+        boolean isBusy = (status == 429 || status == 503) && !call.target.equals(READY);
+        return new Failure(error, isBusy ? retryAfter(head) : NEVER);
     }
 
     private static LobsterException error(Facts facts, String reason) {
