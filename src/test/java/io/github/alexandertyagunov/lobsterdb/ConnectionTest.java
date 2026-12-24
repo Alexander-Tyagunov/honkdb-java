@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.function.Supplier;
 
 /** Answers that no request asked for, and defects after a write was sent. */
@@ -144,7 +145,7 @@ final class ConnectionTest {
                     fails(UNKNOWN, name, () -> client.write(INSERT));
                     equal(name + ": requests", 2, fake.requests.get());
                 } else if (isWrite) {
-                    equal(name, List.of(1L), client.write(INSERT).insertedIds());
+                    equal(name, List.of(OptionalLong.of(1)), client.write(INSERT).insertedIds());
                 } else {
                     equal(name, List.of("second"), client.query("second").columns());
                 }

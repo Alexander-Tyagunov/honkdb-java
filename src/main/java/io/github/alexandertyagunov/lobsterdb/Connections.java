@@ -5,13 +5,14 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.Proxy;
 import java.net.Socket;
+import java.nio.channels.SocketChannel;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -38,8 +39,10 @@ final class Connections implements AutoCloseable {
     private static final int MAX_IDLE = 16;
     /** The server closes an idle connection after 10 s. Close it earlier, so no request meets that. */
     private static final long IDLE_TIME = TimeUnit.SECONDS.toNanos(5);
-    private static final long PROBE_AFTER = TimeUnit.SECONDS.toNanos(1);
     private static final int MAX_PEM = 4 << 20;
+    /** The kinds of a name in a certificate, from RFC 5280. */
+    private static final int DNS_NAME = 2;
+    private static final int IP_ADDRESS = 7;
 
     /** There is no connection. The message has no address and no part of a certificate. */
     static final class Failed extends IOException {
@@ -207,8 +210,7 @@ final class Connections implements AutoCloseable {
             if (wire == null) {
                 return null;
             }
-            long time = System.nanoTime() - wire.idleSince;
-            if (time < IDLE_TIME && !wire.hasMore() && (time < PROBE_AFTER || !wire.isStale())) {
+            if (System.nanoTime() - wire.idleSince < IDLE_TIME && !wire.isStale()) {
                 return wire;
             }
             wire.close();
@@ -262,8 +264,10 @@ final class Connections implements AutoCloseable {
         watch.phase(connectLimit);
         List<InetAddress> addresses = address.isTls() ? lookup(watch) : address.resolve();
         for (int i = 0; i < addresses.size(); i++) {
-            // Not new Socket(): it uses the SOCKS proxy of the system properties.
-            Socket socket = new Socket(Proxy.NO_PROXY);
+            // Not new Socket(): it uses the SOCKS proxy of the system properties. Only a channel can tell without a
+            // delay that the server has closed it.
+            SocketChannel channel = SocketChannel.open();
+            Socket socket = channel.socket();
             boolean isOpen = false;
             try {
                 watch.guard(socket);
@@ -274,7 +278,7 @@ final class Connections implements AutoCloseable {
                 if (!address.isTls() && !socket.getInetAddress().isLoopbackAddress()) {
                     throw new Failed("plain http is only for this computer", false);
                 }
-                Wire wire = new Wire(socket, address.isTls() ? secure(socket, watch) : socket);
+                Wire wire = new Wire(channel, address.isTls() ? secure(socket, watch) : socket);
                 watch.endPhase();
                 isOpen = true;
                 return wire;
@@ -350,7 +354,27 @@ final class Connections implements AutoCloseable {
             }
             throw new Failed("there is no secure connection to the server", false);
         }
+        // The caller closes the connection, and no byte of a request was sent.
+        if (!hasNames(secure)) {
+            throw new Failed("the certificate of the server is not valid, or it has no list of names", false);
+        }
         return secure;
+    }
+
+    /**
+     * Tells if the certificate has the list of the names or the addresses of the server. Without it, Java compares the
+     * common name, which an authority does not have to check.
+     */
+    private boolean hasNames(SSLSocket secure) {
+        boolean isNumber = address.host().contains(":") || address.host().matches("[0-9.]+");
+        int wanted = isNumber ? IP_ADDRESS : DNS_NAME;
+        try {
+            Collection<List<?>> names = secure.getSession().getPeerCertificates()[0] instanceof X509Certificate own
+                    ? own.getSubjectAlternativeNames() : null;
+            return names != null && names.stream().anyMatch(name -> name.get(0).equals(wanted));
+        } catch (CertificateException | SSLException e) {
+            return false;
+        }
     }
 
     @Override

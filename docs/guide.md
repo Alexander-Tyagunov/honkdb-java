@@ -102,8 +102,13 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
 answer can be empty, because the server does not tell each token the next id. The text `new prices` is in the
 [history](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#history-and-undo), so that others see why.
 
-`Change.undo` takes back an earlier change. `Change.operation` sends each other operation of the
-[server](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#writes), such as `create_collection`.
+`insertedIds()` has the id of each new record, in the order of the changes. An entry is empty when the server does not
+tell the id. The server does this only when it repeats an earlier answer, and this client never asks for that.
+
+`Change.undo` takes back an earlier change. `Change.operation` sends each other operation of the server, such as
+`create_collection`. [Fields and rules](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/fields.md#make-a-collection)
+shows the operations that change the schema, and
+[Writes](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#writes) the others.
 
 ### When the answer is lost
 
@@ -112,6 +117,10 @@ only this write has, such as the number of an order. Send the changes again only
 
 This error has no cause, and it is not a `Timeout` or a `Connection`. So a helper that repeats after one of them does
 not repeat the write.
+
+A server can close a connection that waits for the next call. The client looks at the connection before each request and
+opens a new one when it is closed. When the server closes it right after this check, a write ends with `UnknownOutcome`
+too.
 
 A defect of the client after it sent a write also ends with `UnknownOutcome`. Only an `OutOfMemoryError` passes through
 as it is, because the program must see it. After a write, handle it like `UnknownOutcome`.
@@ -130,7 +139,7 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
             Map.of("collection", "documents", "fields", fields));
     NewFile scan = new NewFile("march.txt", "", "24.50 EUR\n".getBytes(StandardCharsets.UTF_8));
     Change bill = Change.insert("documents", Map.of("title", "Bill of March", "scan", scan));
-    long id = db.write(List.of(documents, bill)).insertedIds().get(0);
+    long id = db.write(List.of(documents, bill)).insertedIds().get(0).orElseThrow();
     StoredFile file = db.downloadFile(new FilePlace("documents", id, "scan"));
     // CREATE_NEW does not replace a file that exists.
     Files.write(Path.of("bill.txt"), file.content(), StandardOpenOption.CREATE_NEW);
@@ -184,6 +193,10 @@ reads them by reflection shows the values too.
 - The client always checks the certificate, and no option turns this off. For a certificate of your own authority, give
   the certificate of the authority to `rootCertificates` of `Client.builder`. The client then trusts only this one, and
   not those of the JVM.
+- The certificate needs a list of names (`subjectAltName`) with the name or the address of the server. The client
+  refuses a certificate that has only a common name.
+- **Do not set `-Djavax.net.debug` on a computer with real data.** With this option, Java can print what goes through
+  TLS, and that has the token and the values.
 - It follows no redirect. It uses no proxy, also when a setting of the JVM such as `https.proxyHost` names one.
 - Many threads can share one `Client`. Make one for the life of the program, and close it at the end.
 - An interruption of a thread stops its call, and the thread stays interrupted.
@@ -212,6 +225,7 @@ connection. This is slower.
 | Parameters of a query | 1,000 |
 | Values in the list of a parameter | 10,000 |
 | Lists and objects inside of each other, in a request | 64 levels |
+| Lists and objects inside of each other, in an answer | 131 levels |
 
 The client repeats a read at most two times: after a broken connection, and after the status 429 or 503 when the answer
 has the header `Retry-After`. It waits for the time in this header, at most 10 s, and never longer than the time of the

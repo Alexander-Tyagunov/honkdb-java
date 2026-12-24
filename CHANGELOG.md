@@ -8,3 +8,9 @@ The first version of the client, for version 1 of the API of LobsterDB:
   database.
 - Connections with `https`, and with `http` only on the same computer.
 - An error for each result that is not clear, and no repeated write.
+- `insertedIds` of a write has an `OptionalLong` for each new record. It is empty when a repeated answer does not tell
+  the id.
+- An id must be from 1 to 9223372036854775807 and without a zero or a sign in front, in a request and in an answer.
+- A certificate of the server needs a list of names. A common name is not sufficient.
+- The client looks at a waiting connection before each request, and opens a new one when the server has closed it.
+- An answer can have 131 levels of lists and objects.

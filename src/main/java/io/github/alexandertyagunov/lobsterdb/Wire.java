@@ -7,7 +7,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
-import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -57,6 +58,10 @@ final class Wire implements Closeable {
         }
     }
 
+    /** The bytes of a body that go to the system at once. For each thread, Java keeps a buffer of this size. */
+    private static final int PART = 64 << 10;
+
+    private final SocketChannel channel;
     private final Socket raw;
     private final InputStream in;
     private final OutputStream out;
@@ -73,11 +78,12 @@ final class Wire implements Closeable {
     /**
      * Takes a new connection.
      *
-     * @param raw the TCP connection
-     * @param socket the same one, or TLS over it
+     * @param channel the TCP connection
+     * @param socket its socket, or TLS over it
      */
-    Wire(Socket raw, Socket socket) throws IOException {
-        this.raw = raw;
+    Wire(SocketChannel channel, Socket socket) throws IOException {
+        this.channel = channel;
+        this.raw = channel.socket();
         this.in = socket.getInputStream();
         this.out = socket.getOutputStream();
     }
@@ -96,26 +102,21 @@ final class Wire implements Closeable {
         }
     }
 
-    /** Tells if there are bytes that nobody asked for. They could look like the answer to the next request. */
-    boolean hasMore() {
-        try {
-            return at < end || in.available() > 0 || raw.getInputStream().available() > 0;
-        } catch (IOException e) {
-            return true;
-        }
-    }
-
-    /** Tells if the server has closed the connection, or sent something that nobody asked for. */
+    /**
+     * Tells if a waiting connection cannot take a request: the server has closed it, or sent bytes that nobody asked
+     * for. They could look like the answer to the next request, and with TLS they can also be the end of TLS. This
+     * does not wait. The server can still close the connection right after it.
+     */
     boolean isStale() {
         try {
-            raw.setSoTimeout(1);
-            try {
-                raw.getInputStream().read();
+            if (at < end || in.available() > 0) {
                 return true;
-            } catch (SocketTimeoutException e) {
-                raw.setSoTimeout(0);
-                return false;
             }
+            channel.configureBlocking(false);
+            // It gives 0 when there is nothing to read, and -1 at the end.
+            boolean isQuiet = channel.read(ByteBuffer.allocate(1)) == 0;
+            channel.configureBlocking(true);
+            return !isQuiet;
         } catch (IOException e) {
             return true;
         }
@@ -133,7 +134,9 @@ final class Wire implements Closeable {
             out.write(all);
         } else {
             out.write(head);
-            out.write(body);
+            for (int from = 0; from < body.length; from += PART) {
+                out.write(body, from, Math.min(PART, body.length - from));
+            }
         }
         out.flush();
     }

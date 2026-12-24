@@ -61,6 +61,11 @@ final class Transport implements AutoCloseable {
             return idOf(head);
         }
 
+        /** The server repeats the answer to an earlier write with the same key. */
+        boolean isReplayed() {
+            return head.one("lobster-replayed").equals("yes");
+        }
+
         @Override
         public String toString() {
             return "Answer(" + body.length + " bytes)";

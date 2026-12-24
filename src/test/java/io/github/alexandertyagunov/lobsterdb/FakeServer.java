@@ -189,7 +189,7 @@ final class FakeServer implements AutoCloseable {
         }
     }
 
-    private static Request read(InputStream in) throws IOException {
+    static Request read(InputStream in) throws IOException {
         String[] first = line(in).split(" ");
         Map<String, String> headers = new HashMap<>();
         for (String line = line(in); !line.isEmpty(); line = line(in)) {

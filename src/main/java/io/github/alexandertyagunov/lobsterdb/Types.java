@@ -239,6 +239,8 @@ public final class Types {
     /**
      * The answer to a write that is on the disk.
      *
+     * @param insertedIds one entry for each new record, in the order of the changes. An entry is empty when the server
+     *     does not tell the id. This is only so in a repeated answer, and this client asks for none
      * @param change the number in the history. It is 0 when the database keeps none, when nothing changed, and
      *     for a token with a role of the database
      * @param defaults the values that the server added to new records
@@ -247,7 +249,7 @@ public final class Types {
      * @param requestId finds the call in the log of the server
      */
     public record WriteResult(
-            List<Long> insertedIds, long change, List<Defaults> defaults, boolean areDefaultsCut, Json triggers,
+            List<OptionalLong> insertedIds, long change, List<Defaults> defaults, boolean areDefaultsCut, Json triggers,
             String requestId) {
         @Override
         public String toString() {

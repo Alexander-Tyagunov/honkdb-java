@@ -173,7 +173,10 @@ final class ConformanceTest {
             }
             boolean isRight = error != null && error.getClass() == kind(status) && error.status() == status
                     && (want.get("code") == null || want.get("code").equals(error.code()));
-            return isRight ? List.of() : List.of("the client has the error " + error);
+            // The client refuses some wrong requests itself, and then there is no status.
+            boolean isRefusedHere = status == 400 && want.get("code") == null
+                    && error instanceof LobsterException.Request && error.status() == 0;
+            return isRight || isRefusedHere ? List.of() : List.of("the client has the error " + error);
         }
 
         private static Class<?> kind(int status) {
