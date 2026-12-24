@@ -78,7 +78,7 @@ final class Transport implements AutoCloseable {
     private final Address address;
     /** Only this function has the token, so no text of an object can show it. */
     private final Supplier<String> authorization;
-    private final long callLimit;
+    final long callLimit;
     private final long fileLimit;
     final Connections connections;
     /** A test can set another one. */
@@ -104,7 +104,12 @@ final class Transport implements AutoCloseable {
 
     /** Sends a call, and sends a read again after an error that can go away. */
     Answer send(Call call) {
-        try (Watch watch = connections.watch(call.isFile ? fileLimit : callLimit)) {
+        return send(call, call.isFile ? fileLimit : callLimit);
+    }
+
+    /** Does the same with another limit in nanoseconds. */
+    Answer send(Call call, long limit) {
+        try (Watch watch = connections.watch(limit)) {
             boolean isNew = false;
             for (int attempt = 1; ; attempt++) {
                 Outcome outcome = once(call, watch, isNew);
@@ -309,8 +314,7 @@ final class Transport implements AutoCloseable {
         // Only an answer of the API with a code tells that a write saved nothing. A proxy can send each of these
         // after it passed the request on.
         boolean hasCode = !facts.code().isEmpty();
-        boolean savedNothing = hasCode && (status < 500 && !facts.code().equals("in_progress")
-                || status == 503 || status == 507);
+        boolean savedNothing = hasCode && (status < 500 || status == 503 || status == 507);
         LobsterException error = error(facts, hasCode ? "" : NOT_FROM_API);
         if (!savedNothing && !call.isRead) {
             return new Failure(error.asUnknownOutcome(), NEVER);
@@ -321,7 +325,12 @@ final class Transport implements AutoCloseable {
 
     private static LobsterException error(Facts facts, String reason) {
         int status = facts.status();
-        if (status == 401 || status == 403) {
+        if (status == 409 && facts.code().equals("record_changed")) {
+            // The text of the server could tell what the other client wrote, so only the position stays.
+            ServerText text = new ServerText("", "", -1, -1, facts.text().position());
+            return new LobsterException.RecordChanged(
+                    new Facts(facts.operation(), status, facts.code(), facts.requestId(), text), reason);
+        } else if (status == 401 || status == 403) {
             return new LobsterException.Auth(facts, reason);
         } else if (status == 408) {
             return new LobsterException.Timeout(facts, reason);

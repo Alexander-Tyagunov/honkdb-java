@@ -16,6 +16,7 @@ import io.github.alexandertyagunov.lobsterdb.Types.HistoryRequest;
 import io.github.alexandertyagunov.lobsterdb.Types.Json;
 import io.github.alexandertyagunov.lobsterdb.Types.Param;
 import io.github.alexandertyagunov.lobsterdb.Types.WriteResult;
+import java.io.OutputStream;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -23,6 +24,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -80,6 +82,69 @@ final class IdsTest {
             fails(UNKNOWN, "defaults in a repeated answer",
                     () -> writer.write(REPLAYED, "[\"6\"]", defaults.formatted("6", "5")));
         }
+    }
+
+    /** Gets the id 0 from the real server. The client has no keys yet, so a proxy adds them. */
+    @Test
+    static void server_RepeatedAnswers() throws Exception {
+        AtomicReference<String> last = new AtomicReference<>("");
+        try (RealServer server = new RealServer(); Client admin = server.client("admin")) {
+            admin.write(List.of(EditServerTest.collection("notes", "owner", "string", "text", "string"),
+                    Change.operation("set_roles", Map.of("roles",
+                            List.of(Map.of("name", "own", "rule", "write notes where owner = me()"))))));
+            FakeServer.Handler handler = (request, out) -> {
+                if (request.target().equals("/v1/write")) {
+                    // Each token has its own keys.
+                    request.headers().put("idempotency-key", "test-of-repeated-answers");
+                }
+                byte[] answer;
+                try {
+                    answer = EditServerTest.pass(server.port, request);
+                } catch (Exception e) {
+                    return false;
+                }
+                last.set(new String(answer, StandardCharsets.ISO_8859_1));
+                OutputStream raw = FakeServer.raw(out);
+                raw.write(answer);
+                raw.flush();
+                return false;
+            };
+            try (FakeServer proxy = new FakeServer(handler);
+                    Client all = new Client(proxy.address(), server.token("all", "write"));
+                    Client anna = new Client(proxy.address(), server.token("anna", "own"))) {
+                List<OptionalLong> first = twoNotes(all);
+                List<OptionalLong> own = twoNotes(anna);
+                isTrue("a first answer", !last.get().toLowerCase(Locale.ROOT).contains("lobster-replayed"));
+                OptionalLong none = OptionalLong.empty();
+                interface Check {
+                    void run(String name, Client client, OptionalLong... want);
+                }
+                Check check = (name, client, want) -> {
+                    equal(name, List.of(want), twoNotes(client));
+                    isTrue(name + ": it is repeated",
+                            last.get().toLowerCase(Locale.ROOT).contains("\r\nlobster-replayed: yes\r\n"));
+                };
+                check.run("nothing changed", all, first.get(0), first.get(1));
+                check.run("nothing changed for a role", anna, own.get(0), own.get(1));
+                admin.write(List.of(purge(first.get(0))));
+                check.run("purged", all, none, first.get(1));
+                admin.write(List.of(Change.update("notes", own.get(1).orElseThrow(), Map.of("owner", "bob"))));
+                check.run("hidden from the role", anna, own.get(0), none);
+                admin.write(List.of(purge(own.get(0))));
+                check.run("purged and hidden", anna, none, none);
+                equal("notes", 2L, EditServerTest.one(admin, "notes | agg count()"));
+            }
+        }
+    }
+
+    /** Saves two notes the first time, and gets the answer again each other time. */
+    private static List<OptionalLong> twoNotes(Client client) {
+        Change note = Change.insert("notes", Map.of("owner", "anna"));
+        return client.write(List.of(note, note)).insertedIds();
+    }
+
+    private static Change purge(OptionalLong id) {
+        return Change.operation("purge", Map.of("collection", "notes", "id", id.orElseThrow()));
     }
 
     private static byte[] result(String types, String row) {

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-The first version of the client, for version 1 of the API of LobsterDB:
+The first version of the client, for LobsterDB 0.2.0 or later and version 1 of its API:
 
 - Queries with parameters, writes, a test run of a write, the history, files, a backup and the description of the
   database.
@@ -14,3 +14,5 @@ The first version of the client, for version 1 of the API of LobsterDB:
 - A certificate of the server needs a list of names. A common name is not sufficient.
 - The client looks at a waiting connection before each request, and opens a new one when the server has closed it.
 - An answer can have 131 levels of lists and objects.
+- `edit` changes a record without a lost change when several clients write. `Change.expecting` gives a write the old
+  values, and `LobsterException.RecordChanged` tells that they are different now.

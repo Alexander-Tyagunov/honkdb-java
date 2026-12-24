@@ -4,6 +4,7 @@ import java.io.BufferedInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -292,6 +293,11 @@ final class Cases {
                 isRight = fits(items.get(i), ((List<?>) got).get(i), isPart);
             }
             return isRight;
+        }
+        if (want instanceof Num number) {
+            // All digits count. The server writes 1.7e308 without an exponent.
+            return got instanceof Num other
+                    && new BigDecimal(number.text()).compareTo(new BigDecimal(other.text())) == 0;
         }
         return want == null ? got == null : want.equals(got);
     }

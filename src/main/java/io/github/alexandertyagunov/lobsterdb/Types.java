@@ -217,6 +217,24 @@ public final class Types {
             return new Change("delete", Map.of("collection", collection, "id", id));
         }
 
+        /**
+         * Returns this update or delete with the values that the program read before. When one of them is different
+         * now, the server saves nothing of the write, and the error is {@link LobsterException.RecordChanged}.
+         *
+         * @param values at least one field, and no file, json or computed one. null is for a field without a value
+         */
+        public Change expecting(Map<String, ?> values) {
+            if (!operation.equals("update") && !operation.equals("delete")) {
+                throw LobsterException.refuse("only an update or a delete can expect values");
+            }
+            if (values.isEmpty()) {
+                throw LobsterException.refuse("expecting needs at least one value");
+            }
+            Map<String, Object> all = new LinkedHashMap<>(members);
+            all.put("expected", copy(values));
+            return new Change(operation, all);
+        }
+
         /** Takes back an earlier change. */
         public static Change undo(long change) {
             return new Change("undo", Map.of("change", change));
@@ -234,6 +252,17 @@ public final class Types {
         public String toString() {
             return "Change";
         }
+    }
+
+    /**
+     * The function of {@link Client#edit}. It only calculates, because it can run up to 5 times.
+     *
+     * @param <E> the checked exception that it can throw
+     */
+    @FunctionalInterface
+    public interface EditFunction<E extends Exception> {
+        /** Returns the new values of the fields that change. An empty map or null means that nothing changes. */
+        Map<String, ?> apply(RecordView record) throws E;
     }
 
     /**

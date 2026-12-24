@@ -13,12 +13,14 @@ import io.github.alexandertyagunov.lobsterdb.Types.FilePlace;
 import io.github.alexandertyagunov.lobsterdb.Types.HistoryRequest;
 import io.github.alexandertyagunov.lobsterdb.Types.NewFile;
 import io.github.alexandertyagunov.lobsterdb.Types.Query;
+import java.math.BigInteger;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -141,7 +143,7 @@ final class ConformanceTest {
                         second.send(json, one);
                     } else {
                         byClient++;
-                        wrong.addAll(asked.problems(want));
+                        wrong.addAll(asked.problems(want, hasWrongId(one)));
                     }
                     isTrue("two cases have the name " + one.get("name"),
                             earlier.put((String) one.get("name"), same) == null);
@@ -160,7 +162,7 @@ final class ConformanceTest {
 
     /** What the client made of an answer: the number of rows, or an error. */
     private record Asked(int rows, LobsterException error) {
-        List<String> problems(Map<String, Object> want) {
+        List<String> problems(Map<String, Object> want, boolean hasWrongId) {
             int status = Integer.parseInt(((Num) want.get("status")).text());
             if (status == 200) {
                 Object body = want.get("has") == null ? want.get("json") : want.get("has");
@@ -171,15 +173,19 @@ final class ConformanceTest {
                 return list instanceof List<?> items && items.size() != rows
                         ? List.of("the client has " + rows + " rows") : List.of();
             }
-            boolean isRight = error != null && error.getClass() == kind(status) && error.status() == status
+            boolean isRight = error != null && error.getClass() == kind(status, error.code())
+                    && error.status() == status
                     && (want.get("code") == null || want.get("code").equals(error.code()));
             // The client refuses some wrong requests itself, and then there is no status.
-            boolean isRefusedHere = status == 400 && want.get("code") == null
+            boolean isRefusedHere = (status == 400 && want.get("code") == null || hasWrongId)
                     && error instanceof LobsterException.Request && error.status() == 0;
             return isRight || isRefusedHere ? List.of() : List.of("the client has the error " + error);
         }
 
-        private static Class<?> kind(int status) {
+        private static Class<?> kind(int status, String code) {
+            if (code.equals("record_changed")) {
+                return LobsterException.RecordChanged.class;
+            }
             return switch (status) {
                 case 401, 403 -> LobsterException.Auth.class;
                 case 408 -> LobsterException.Timeout.class;
@@ -187,6 +193,26 @@ final class ConformanceTest {
                 default -> status >= 500 ? LobsterException.Server.class : LobsterException.Request.class;
             };
         }
+    }
+
+    /** Tells if a write has an id that no record can have. The client refuses it, and the server has other answers. */
+    private static boolean hasWrongId(Map<String, Object> one) {
+        if (!(one.get("json") instanceof Map<?, ?> body)) {
+            return false;
+        }
+        for (Object change : Cases.list(body.get("changes"))) {
+            Map<String, Object> members = Cases.object(change);
+            for (Object id : Arrays.asList(members.get("id"), Cases.object(members.get("record")).get("id"))) {
+                if (id != null && !isRecordId(id instanceof Num number ? number.text() : String.valueOf(id))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isRecordId(String text) {
+        return text.matches("[1-9][0-9]{0,18}") && new BigInteger(text).bitLength() < 64;
     }
 
     private interface Request {
@@ -221,7 +247,9 @@ final class ConformanceTest {
         if (call.equals("POST /v1/query") && Set.of("query", "params", "max_rows").containsAll(names)) {
             Map<String, Object> params = Cases.object(body.get("params"));
             // The client writes the type of a value itself, also for each Double.
-            if (params.values().stream().anyMatch(value -> value instanceof Map || value instanceof Double)) {
+            if (params.values().stream()
+                    .flatMap(value -> value instanceof List<?> all ? all.stream() : Stream.of(value))
+                    .anyMatch(value -> value instanceof Map || value instanceof Double)) {
                 return null;
             }
             int most = ((Long) body.getOrDefault("max_rows", 0L)).intValue();
@@ -237,7 +265,8 @@ final class ConformanceTest {
             return () -> isDryRun ? client.dryRun(changes).records().size()
                     : client.write(changes).insertedIds().size();
         } else if (call.equals("POST /v1/history") && Set.of("limit", "collection", "id").containsAll(names)
-                && !Long.valueOf(0).equals(body.get("limit"))) {
+                && !Long.valueOf(0).equals(body.get("limit"))
+                && (body.get("id") == null || isRecordId((String) body.get("id")))) {
             HistoryRequest part = new HistoryRequest((String) body.getOrDefault("collection", ""),
                     Long.parseLong((String) body.getOrDefault("id", "0")), 0, 0,
                     ((Long) body.getOrDefault("limit", 0L)).intValue());
@@ -261,7 +290,7 @@ final class ConformanceTest {
                 return null;
             }
         }
-        if (!query.keySet().equals(Set.of("collection", "id", "field")) || !query.get("id").matches("[1-9][0-9]*")) {
+        if (!query.keySet().equals(Set.of("collection", "id", "field")) || !isRecordId(query.get("id"))) {
             return null;
         }
         FilePlace place = new FilePlace(query.get("collection"), Long.parseLong(query.get("id")), query.get("field"));

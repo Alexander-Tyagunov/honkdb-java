@@ -208,7 +208,9 @@ final class SecurityTest {
                 new WriteResult(List.of(OptionalLong.of(1)), 1, List.of(defaults), false, json, ID),
                 new DryRunResult(List.of(change), 0, json, ID), new History(List.of(entry), List.of(change), 0, ID),
                 new NewFile(VALUE, VALUE, bytes), new StoredFile(VALUE, bytes, ID), new FileInfo(VALUE, VALUE, 1),
-                new Backup(VALUE, 1, ID));
+                new Backup(VALUE, 1, ID),
+                new RecordView(Map.of(VALUE, new RecordView.Value("string", VALUE))),
+                new RecordView.Value("string", VALUE));
     }
 
     @Test
@@ -228,7 +230,7 @@ final class SecurityTest {
     static void sdk03_sdk10_PublicMethods() throws Exception {
         TreeSet<String> got = new TreeSet<>();
         for (Class<?> type : List.of(Client.class, Client.Builder.class, LobsterException.class, Types.class,
-                Types.Param.class, Types.Change.class)) {
+                Types.Param.class, Types.Change.class, RecordView.class)) {
             for (Method method : type.getDeclaredMethods()) {
                 if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()) {
                     got.add(type.getSimpleName() + "." + method.getName());
@@ -238,13 +240,17 @@ final class SecurityTest {
         equal("methods", new TreeSet<>(List.of("""
                 Builder.build Builder.connectTimeout Builder.reuseConnections Builder.rootCertificates
                 Builder.timeout Builder.toString
-                Change.delete Change.insert Change.operation Change.toString Change.undo Change.update
+                Change.delete Change.expecting Change.insert Change.operation Change.toString Change.undo Change.update
                 Client.backup Client.builder Client.close Client.describe Client.downloadFile Client.dryRun
-                Client.health Client.history Client.query Client.ready Client.toString Client.uploadFile Client.write
+                Client.edit Client.health Client.history Client.query Client.ready Client.toString
+                Client.uploadFile Client.write
                 LobsterException.code LobsterException.end LobsterException.operation LobsterException.position
                 LobsterException.requestId LobsterException.serverHint LobsterException.serverMessage
                 LobsterException.start LobsterException.status
-                Param.choice Param.link Param.money Param.toString""".split("\\s+"))), got);
+                Param.choice Param.link Param.money Param.toString
+                RecordView.getAppointment RecordView.getBoolean RecordView.getDate RecordView.getDecimal
+                RecordView.getDouble RecordView.getInstant RecordView.getLink RecordView.getLong RecordView.getString
+                RecordView.isNull RecordView.toString""".split("\\s+"))), got);
 
         TreeSet<String> types = new TreeSet<>();
         try (Stream<Path> files = Files.list(Path.of("src/main/java/io/github/alexandertyagunov/lobsterdb"))) {
@@ -255,7 +261,7 @@ final class SecurityTest {
                 }
             }
         }
-        equal("public types", new TreeSet<>(List.of("Client", "LobsterException", "Types")), types);
+        equal("public types", new TreeSet<>(List.of("Client", "LobsterException", "RecordView", "Types")), types);
     }
 
     @Test
@@ -340,14 +346,16 @@ final class SecurityTest {
         equal("files", new TreeSet<>(List.of("""
                 .gitattributes .gitignore CHANGELOG.md COMPATIBILITY.md LICENSE README.md SECURITY.md
                 docs/guide.md held-tests.txt src/test/java/Cases.java src/test/java/ConformanceTest.java
-                scripts/check.sh src/example/java/FilesExample.java
+                scripts/check.sh src/example/java/EditExample.java src/example/java/FilesExample.java
                 src/example/java/QueryExample.java src/example/java/WriteExample.java
                 src/main/java/Address.java src/main/java/Answers.java
-                src/main/java/Client.java src/main/java/Connections.java src/main/java/JsonReader.java
+                src/main/java/Client.java src/main/java/Connections.java src/main/java/Edit.java
+                src/main/java/JsonReader.java src/main/java/RecordView.java
                 src/main/java/LobsterException.java src/main/java/Transport.java src/main/java/Types.java
                 src/main/java/Values.java src/main/java/Watch.java src/main/java/Wire.java
                 src/main/java/module-info.java src/test/java/CheckTest.java src/test/java/ConnectionTest.java
-                src/test/java/ContractTest.java src/test/java/FakeServer.java
+                src/test/java/ContractTest.java src/test/java/EditServerTest.java src/test/java/EditTest.java
+                src/test/java/FakeServer.java
                 src/test/java/HttpTest.java src/test/java/IdsTest.java src/test/java/NamesTest.java
                 src/test/java/ProcessTest.java src/test/java/SecurityTest.java
                 src/test/java/ServerTest.java src/test/java/Tests.java src/test/java/TlsTest.java
@@ -360,11 +368,12 @@ final class SecurityTest {
     @Test
     static void guideQuotesTheExamples() throws Exception {
         StringBuilder examples = new StringBuilder();
-        for (String name : List.of("QueryExample", "WriteExample", "FilesExample")) {
+        for (String name : List.of("QueryExample", "EditExample", "WriteExample", "FilesExample")) {
             examples.append(Files.readString(Path.of("src/example/java", name + ".java")));
         }
-        String[] blocks = Files.readString(Path.of("docs/guide.md")).split("```java\n");
-        equal("examples in the guide", 3, blocks.length - 1);
+        String[] blocks = (Files.readString(Path.of("docs/guide.md")) + Files.readString(Path.of("README.md")))
+                .split("```java\n");
+        equal("examples in the guide and the README", 5, blocks.length - 1);
         for (int i = 1; i < blocks.length; i++) {
             String block = blocks[i].substring(0, blocks[i].indexOf("```"));
             String body = block.indent(8).replaceAll("(?m)^ +$", "");

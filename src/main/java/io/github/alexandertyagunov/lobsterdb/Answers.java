@@ -90,6 +90,19 @@ final class Answers {
         return new Result(read.columns, read.types, rows, stats, requestId);
     }
 
+    /** The JSON of each value in the only row, for a result that {@link #result} has read. */
+    static List<Json> textsOfRow(byte[] body) {
+        List<Json> texts = new ArrayList<>();
+        object(body, in -> name -> {
+            if (name.equals("rows")) {
+                in.items(() -> in.items(() -> texts.add(in.json())));
+            } else {
+                in.skip();
+            }
+        });
+        return texts;
+    }
+
     private static List<Object> row(JsonReader in, List<Function<JsonReader, Object>> readers) {
         List<Object> row = new ArrayList<>(readers.size());
         in.items(() -> {
