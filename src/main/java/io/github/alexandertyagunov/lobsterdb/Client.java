@@ -1,0 +1,381 @@
+package io.github.alexandertyagunov.lobsterdb;
+
+import static io.github.alexandertyagunov.lobsterdb.LobsterException.notLobster;
+import static io.github.alexandertyagunov.lobsterdb.LobsterException.refuse;
+
+import io.github.alexandertyagunov.lobsterdb.JsonReader.Wrong;
+import io.github.alexandertyagunov.lobsterdb.Transport.Answer;
+import io.github.alexandertyagunov.lobsterdb.Transport.Call;
+import io.github.alexandertyagunov.lobsterdb.Types.Backup;
+import io.github.alexandertyagunov.lobsterdb.Types.Change;
+import io.github.alexandertyagunov.lobsterdb.Types.DryRunResult;
+import io.github.alexandertyagunov.lobsterdb.Types.FilePlace;
+import io.github.alexandertyagunov.lobsterdb.Types.History;
+import io.github.alexandertyagunov.lobsterdb.Types.HistoryRequest;
+import io.github.alexandertyagunov.lobsterdb.Types.NewFile;
+import io.github.alexandertyagunov.lobsterdb.Types.Query;
+import io.github.alexandertyagunov.lobsterdb.Types.Result;
+import io.github.alexandertyagunov.lobsterdb.Types.StoredFile;
+import io.github.alexandertyagunov.lobsterdb.Types.WriteResult;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+
+/**
+ * Talks to one LobsterDB server.
+ *
+ * <p>Many threads can use one client. Make one, use it for the life of the program, and close it at the end.
+ *
+ * <p>The client repeats a read after a broken connection or a busy server. It never repeats a write: when the
+ * answer to a write is lost, the error is {@link LobsterException.UnknownOutcome}.
+ *
+ * <p>It connects only to the given address, uses no proxy, follows no redirect and always checks the certificate.
+ * Plain http works only for this computer. An interruption of the thread ends a call, and the thread stays
+ * interrupted.
+ *
+ * <p>Each call throws a {@link LobsterException} when it fails. Only an {@link OutOfMemoryError} passes through as it
+ * is. When a write ends with it, the changes can be saved or not.
+ */
+public final class Client implements AutoCloseable {
+    static final int MAX_REQUEST = 4 << 20;
+    /** The server stops at 16 MiB. */
+    private static final int MAX_RESPONSE = 17 << 20;
+    private static final int MAX_FILE = 25 << 20;
+    private static final int MAX_TOKEN = 1024;
+    private static final int MAX_TYPE = 255;
+    private static final Pattern MEDIA_TYPE =
+            Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?: *;[ -~]*)?");
+    private static final byte[] NOTHING = {};
+
+    private final Transport transport;
+
+    /**
+     * Makes a client with the usual limits. It does not connect yet.
+     *
+     * @param address https://HOST[:PORT], or http:// with 127.0.0.1 or [::1]. The client connects to
+     *     localhost as 127.0.0.1, never ::1
+     * @param token read it from a secret store or an environment variable
+     */
+    public Client(String address, String token) {
+        this(new Builder(address, token));
+    }
+
+    private Client(Builder from) {
+        Address address = Address.parse(from.address);
+        String token = from.token;
+        if (token.isEmpty() || token.length() > MAX_TOKEN) {
+            throw new LobsterException.Config("the token is empty or too long");
+        }
+        if (!token.chars().allMatch(c -> c > ' ' && c <= '~')) {
+            throw new LobsterException.Config("the token has a character that is not permitted");
+        }
+        transport = new Transport(address, token, from.callLimit, from.fileLimit,
+                new Connections(address, from.connectLimit, from.keepsConnections, from.roots));
+    }
+
+    /** Makes a client with other limits or certificates. */
+    public static Builder builder(String address, String token) {
+        return new Builder(address, token);
+    }
+
+    /** The settings of a new client. */
+    public static final class Builder {
+        private final String address;
+        private final String token;
+        private long connectLimit = Duration.ofSeconds(5).toNanos();
+        // The server gives a query 30 s, and can wait 10 s for a place before it.
+        private long callLimit = Duration.ofSeconds(40).toNanos();
+        // The server gives the bytes of a file 120 s.
+        private long fileLimit = Duration.ofSeconds(150).toNanos();
+        private boolean keepsConnections = true;
+        private byte[] roots;
+
+        private Builder(String address, String token) {
+            // System.getenv returns null for a variable that is not there.
+            this.address = address == null ? "" : address;
+            this.token = token == null ? "" : token;
+        }
+
+        /** The time for each call, with its repetitions. The usual time is 40 s, and 150 s for a file. */
+        public Builder timeout(Duration time) {
+            callLimit = nanos(time);
+            fileLimit = callLimit;
+            return this;
+        }
+
+        /** The time for a connection, and again for its TLS handshake. The usual time is 5 s. */
+        public Builder connectTimeout(Duration time) {
+            connectLimit = nanos(time);
+            return this;
+        }
+
+        /**
+         * Trusts only the certificate authorities in this PEM text, and not those of the JVM. Use it for a server
+         * with a private certificate.
+         */
+        public Builder rootCertificates(byte[] pem) {
+            roots = pem.clone();
+            return this;
+        }
+
+        /**
+         * Tells if a later call can use the connection of an earlier one. The default is true. With false, each
+         * request gets a new connection, and calls take longer. Use false for a client shared by several users
+         * behind a proxy.
+         */
+        public Builder reuseConnections(boolean reuse) {
+            keepsConnections = reuse;
+            return this;
+        }
+
+        private static long nanos(Duration time) {
+            if (time.isNegative() || time.isZero() || time.compareTo(Duration.ofDays(1)) > 0) {
+                throw new LobsterException.Config("a time limit must be more than 0 and at most one day");
+            }
+            return time.toNanos();
+        }
+
+        /** Makes the client. It does not connect yet. */
+        public Client build() {
+            return new Client(this);
+        }
+
+        @Override
+        public String toString() {
+            return "Client.Builder";
+        }
+    }
+
+    /** Closes the connections that no call uses. A running call ends as usual, and a new one fails. */
+    @Override
+    public void close() {
+        transport.close();
+    }
+
+    @Override
+    public String toString() {
+        return "Client";
+    }
+
+    /** The collections and their fields as text, for people and agents. */
+    public String describe() {
+        Answer answer = transport.send(get("describe", "/v1/describe", Transport.TEXT, MAX_RESPONSE, false));
+        return new String(answer.body(), StandardCharsets.UTF_8);
+    }
+
+    /** Runs a query without parameters. Never put a value from a person into the text. */
+    public Result query(String text) {
+        return query(new Query(text));
+    }
+
+    /** Runs a query with parameters, such as "status" for $status in the text. */
+    public Result query(String text, Map<String, ?> params) {
+        return query(new Query(text, params));
+    }
+
+    /** Runs a query. */
+    public Result query(Query query) {
+        if (query.maxRows() < 0) {
+            throw refuse("maxRows must not be negative");
+        }
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("query", query.text());
+        if (!query.params().isEmpty()) {
+            request.put("params", Values.params(query.params()));
+        }
+        if (query.maxRows() > 0) {
+            request.put("max_rows", query.maxRows());
+        }
+        if (!query.zone().isEmpty()) {
+            request.put("zone", query.zone());
+        }
+        Call call = post("query", "/v1/query", request, true, true);
+        Answer answer;
+        try {
+            answer = transport.send(call);
+        } catch (LobsterException e) {
+            throw e.locateIn(query.text());
+        }
+        return read("query", () -> Answers.result(answer.body(), answer.requestId()));
+    }
+
+    /** Saves all changes, or none of them. It returns when they are on the disk. */
+    public WriteResult write(List<Change> changes) {
+        return write(changes, "");
+    }
+
+    /**
+     * Saves all changes, or none of them. It returns when they are on the disk.
+     *
+     * @param reason a text for the history, or an empty one
+     */
+    public WriteResult write(List<Change> changes, String reason) {
+        // The caller can change the list while the call runs.
+        List<Change> all = List.copyOf(changes);
+        Answer answer = transport.send(post("write", "/v1/write", writeRequest(all, reason), false, false));
+        return written("write", () -> Answers.written(answer.body(), all.size(), answer.requestId()));
+    }
+
+    /** Checks the changes and shows what they would do. It saves nothing. */
+    public DryRunResult dryRun(List<Change> changes) {
+        Map<String, Object> request = writeRequest(changes, "");
+        request.put("dry_run", true);
+        Answer answer = transport.send(post("dry run", "/v1/write", request, true, false));
+        // A server that does not know dry_run has perhaps saved the changes.
+        if (!read("dry run", () -> Answers.isDryRun(answer.body()))) {
+            throw notLobster("dry run").asUnknownOutcome();
+        }
+        return read("dry run", () -> Answers.dryRun(answer.body(), answer.requestId()));
+    }
+
+    private static Map<String, Object> writeRequest(List<Change> changes, String reason) {
+        List<Object> list = new ArrayList<>(changes.size());
+        for (Change change : changes) {
+            Map<String, Object> written = new LinkedHashMap<>();
+            written.put("op", change.operation);
+            change.members.forEach((name, value) -> {
+                if ("op".equals(name)) {
+                    throw refuse("a member cannot have the name op");
+                }
+                if (value instanceof Long id && id <= 0 && ("id".equals(name) || "change".equals(name))) {
+                    throw refuse("the number of a record or a change must be more than 0");
+                }
+                written.put(name, value);
+            });
+            list.add(written);
+        }
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("changes", list);
+        if (!reason.isEmpty()) {
+            request.put("reason", reason);
+        }
+        return request;
+    }
+
+    /** Shows who changed what. It needs a token with the role write. */
+    public History history(HistoryRequest part) {
+        Map<String, Object> request = new LinkedHashMap<>();
+        if (!part.collection().isEmpty()) {
+            request.put("collection", part.collection());
+        }
+        Map<String, Long> numbers = Map.of(
+                "id", part.id(), "change", part.change(), "before", part.before(), "limit", (long) part.limit());
+        numbers.forEach((name, number) -> {
+            if (number < 0) {
+                throw refuse("a number of a history request must not be negative");
+            }
+            if (number > 0) {
+                request.put(name, number);
+            }
+        });
+        Answer answer = transport.send(post("history", "/v1/history", request, true, true));
+        return read("history",
+                () -> Answers.history(answer.body(), part.collection(), part.change() > 0, answer.requestId()));
+    }
+
+    /**
+     * Saves a file in a record that exists.
+     *
+     * @return the number of the change in the history, as {@link WriteResult#change()}
+     */
+    public long uploadFile(FilePlace place, NewFile file) {
+        String target = target(place);
+        Values.checkFileName(file.name());
+        if (file.content().length > MAX_FILE) {
+            throw refuse("a file can have at most 25 MiB");
+        }
+        // The server takes the type from the name when it gets this one.
+        String type = file.type().isEmpty() ? Transport.BYTES : file.type();
+        if (type.length() > MAX_TYPE || !MEDIA_TYPE.matcher(type).matches()) {
+            throw refuse("the media type is not valid");
+        }
+        Answer answer = transport.send(new Call("upload", "PUT", target, file.content(), type,
+                Values.encode(file.name()), Transport.JSON, MAX_RESPONSE, true, false, false, false));
+        return written("upload", () -> Answers.uploaded(answer.body()));
+    }
+
+    /**
+     * Gets the file of a record into memory. It saves nothing: choose the path yourself, and do not make it from
+     * the name, which comes from the person who saved the file.
+     */
+    public StoredFile downloadFile(FilePlace place) {
+        Answer answer = transport.send(get("download", target(place), Transport.BYTES, MAX_FILE, true));
+        return read("download", () -> new StoredFile(
+                Values.downloadName(answer.head().one("content-disposition")), answer.body(), answer.requestId()));
+    }
+
+    private static String target(FilePlace place) {
+        if (!Values.isPlain(place.collection()) || !Values.isPlain(place.field()) || place.id() <= 0) {
+            throw refuse("a file needs a collection, an id and a field");
+        }
+        return "/v1/file?collection=" + Values.encode(place.collection()) + "&id=" + place.id()
+                + "&field=" + Values.encode(place.field());
+    }
+
+    /** Makes a complete copy on the server. It needs a token with the role admin. */
+    public Backup backup() {
+        Answer answer = transport.send(new Call("backup", "POST", "/v1/backup", NOTHING, "", "", Transport.JSON,
+                MAX_RESPONSE, false, false, false, false));
+        return written("backup", () -> Answers.backup(answer.body(), answer.requestId()));
+    }
+
+    /** Returns while the server runs, and throws an error when it does not. It does not send the token. */
+    public void health() {
+        transport.send(new Call("health", "GET", "/healthz", NOTHING, "", "", Transport.TEXT, 1024, false, true,
+                true, true));
+    }
+
+    /**
+     * Returns true when the server can answer queries. It does not send the token, and it does not repeat the call:
+     * "not ready" is an answer.
+     */
+    public boolean ready() {
+        try {
+            transport.send(new Call("ready", "GET", "/readyz", NOTHING, "", "", Transport.TEXT, 1024, false, true,
+                    false, true));
+            return true;
+        } catch (LobsterException.Busy e) {
+            return false;
+        }
+    }
+
+    private static Call get(String operation, String target, String wants, int max, boolean isFile) {
+        return new Call(operation, "GET", target, NOTHING, "", "", wants, max, isFile, true, true, false);
+    }
+
+    private static Call post(
+            String operation, String target, Map<String, Object> request, boolean isRead, boolean canRepeat) {
+        byte[] body = Values.write(request);
+        if (body.length > MAX_REQUEST) {
+            throw refuse("a request can have at most 4 MiB");
+        }
+        return new Call(operation, "POST", target, body, Transport.JSON, "", Transport.JSON, MAX_RESPONSE, false,
+                isRead, canRepeat, false);
+    }
+
+    static <T> T read(String operation, Supplier<T> answer) {
+        try {
+            return answer.get();
+        } catch (Wrong e) {
+            throw notLobster(operation);
+        } catch (OutOfMemoryError e) {
+            throw e;
+        } catch (RuntimeException | Error e) {
+            throw Transport.defect(operation, e);
+        }
+    }
+
+    /** Reads the answer to a call that can have saved something. */
+    static <T> T written(String operation, Supplier<T> answer) {
+        try {
+            return read(operation, answer);
+        } catch (LobsterException.Protocol e) {
+            throw e.asUnknownOutcome();
+        }
+    }
+}

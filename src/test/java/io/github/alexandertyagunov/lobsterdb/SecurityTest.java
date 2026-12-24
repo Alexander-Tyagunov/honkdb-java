@@ -1,0 +1,365 @@
+package io.github.alexandertyagunov.lobsterdb;
+
+import static io.github.alexandertyagunov.lobsterdb.ContractTest.INSERT;
+import static io.github.alexandertyagunov.lobsterdb.ContractTest.PLACE;
+import static io.github.alexandertyagunov.lobsterdb.FakeServer.answer;
+import static io.github.alexandertyagunov.lobsterdb.FakeServer.json;
+import static io.github.alexandertyagunov.lobsterdb.FakeServer.write;
+import static io.github.alexandertyagunov.lobsterdb.Tests.ID;
+import static io.github.alexandertyagunov.lobsterdb.Tests.TOKEN;
+import static io.github.alexandertyagunov.lobsterdb.Tests.VALUE;
+import static io.github.alexandertyagunov.lobsterdb.Tests.equal;
+import static io.github.alexandertyagunov.lobsterdb.Tests.fails;
+import static io.github.alexandertyagunov.lobsterdb.Tests.isTrue;
+import static io.github.alexandertyagunov.lobsterdb.Tests.noMarks;
+
+import io.github.alexandertyagunov.lobsterdb.Tests.Test;
+import io.github.alexandertyagunov.lobsterdb.Types.Appointment;
+import io.github.alexandertyagunov.lobsterdb.Types.Backup;
+import io.github.alexandertyagunov.lobsterdb.Types.Defaults;
+import io.github.alexandertyagunov.lobsterdb.Types.DryRunResult;
+import io.github.alexandertyagunov.lobsterdb.Types.FileInfo;
+import io.github.alexandertyagunov.lobsterdb.Types.FilePlace;
+import io.github.alexandertyagunov.lobsterdb.Types.History;
+import io.github.alexandertyagunov.lobsterdb.Types.HistoryEntry;
+import io.github.alexandertyagunov.lobsterdb.Types.Json;
+import io.github.alexandertyagunov.lobsterdb.Types.NewFile;
+import io.github.alexandertyagunov.lobsterdb.Types.Param;
+import io.github.alexandertyagunov.lobsterdb.Types.Query;
+import io.github.alexandertyagunov.lobsterdb.Types.RecordChange;
+import io.github.alexandertyagunov.lobsterdb.Types.Result;
+import io.github.alexandertyagunov.lobsterdb.Types.State;
+import io.github.alexandertyagunov.lobsterdb.Types.Stats;
+import io.github.alexandertyagunov.lobsterdb.Types.StoredFile;
+import io.github.alexandertyagunov.lobsterdb.Types.WriteResult;
+import java.io.ByteArrayInputStream;
+import java.io.ObjectInputStream;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
+
+/** The names of the tests have the IDs of the rules in docs/security/rules.md. */
+final class SecurityTest {
+    private static final Class<LobsterException.Config> CONFIG = LobsterException.Config.class;
+    private static final Class<LobsterException.Request> REQUEST = LobsterException.Request.class;
+
+    private SecurityTest() {}
+
+    @Test
+    static void sdk01_sdk08_Addresses() {
+        for (String good : List.of("https://db.example.com", "https://db.example.com/", "https://db.example.com:7600",
+                "https://[2001:db8::1]:1", "https://localhost", "https://localhost.", "http://127.0.0.1:7600",
+                "http://127.9.9.9", "http://[::1]:7600", "http://localhost:7600", "http://LOCALHOST:7600")) {
+            new Client(good, "x").close();
+        }
+        for (String bad : List.of("", "db.example.com", "ftp://127.0.0.1", "HTTPS//x", "https://", "https://:7600",
+                "https:127.0.0.1", "http://db.example.com", "http://localhost.example.com",
+                "http://127.0.0.1.example.com", "http://localhost.", "http://localhost.:7600", "http://a.localhost",
+                "http://localhost.localdomain", "http://LOCALHOST.evil", "http://0.0.0.0", "http://[::]",
+                "http://10.0.0.1", "http://127.0.0.256", "http://127.0.0.01", "http://[::ffff:127.0.0.1]",
+                "http://127.1", "http://2130706433", "http://0x7f.0.0.1", "http://[::1%25lo0]",
+                "https://" + VALUE + "@db.example.com", "https://user:" + VALUE + "@db.example.com",
+                "https://@db.example.com", "http://127.0.0.1@evil.example.com",
+                "http://evil.example.com#@127.0.0.1", "https://db.example.com?token=" + VALUE,
+                "https://db.example.com?", "https://db.example.com#" + VALUE, "https://db.example.com/" + VALUE,
+                "https://db.example.com/..", "https://db.example.com:0", "https://db.example.com:65536",
+                "https://db.example.com:x", "https://db_.example.com", "https://db.example.com\r\nX: y",
+                "https://db.example.com\n", "https://exa mple.com", "https://b\u00fccher.example")) {
+            var error = fails(CONFIG, bad, () -> new Client(bad, TOKEN));
+            isTrue("the error shows the address", bad.length() < 12 || !error.getMessage().contains(bad));
+        }
+        fails(CONFIG, "no address", () -> new Client(null, TOKEN));
+    }
+
+    private record Localhost(String address, String header, boolean hasFirst, boolean hasSecond, int first,
+            int second) {}
+
+    @Test
+    static void sdk02_AddressOfLocalhost() throws Exception {
+        TlsTest.Keys keys = new TlsTest.Keys().authority("trusted")
+                .server("good", "trusted", "CN=x", "san=dns:localhost,ip:127.0.0.1,ip:::1", "-1d");
+        byte[] roots = keys.certificate("trusted").getBytes(StandardCharsets.US_ASCII);
+        for (Localhost row : List.of(
+                new Localhost("http://localhost", "127.0.0.1", true, true, 1, 0),
+                new Localhost("http://LocalHost", "127.0.0.1", true, true, 1, 0),
+                new Localhost("http://localhost", "", false, true, 0, 0),
+                new Localhost("http://127.0.0.1", "", false, true, 0, 0),
+                new Localhost("http://[::1]", "[::1]", true, true, 0, 1),
+                new Localhost("http://[::1]", "", true, false, 0, 0),
+                new Localhost("https://localhost", "localhost", true, true, 1, 0),
+                new Localhost("https://LocalHost", "LocalHost", true, true, 1, 0),
+                new Localhost("https://localhost", "", false, true, 0, 0),
+                new Localhost("https://127.0.0.1", "", false, true, 0, 0),
+                new Localhost("https://[::1]", "[::1]", true, true, 0, 1),
+                new Localhost("https://[::1]", "", true, false, 0, 0))) {
+            boolean isTls = row.address.startsWith("https:");
+            List<ServerSocket> listeners = FakeServer.listenOnBoth(
+                    isTls ? (address, number) -> keys.listenAt("good", address, number) : FakeServer::listen);
+            int port = listeners.get(0).getLocalPort();
+            AtomicReference<String> host = new AtomicReference<>("");
+            FakeServer.Handler handler = (request, out) -> {
+                host.set(request.header("host"));
+                return write(out, FakeServer.text("ok"));
+            };
+            try (FakeServer first = new FakeServer(listeners.get(0), handler);
+                    FakeServer second = new FakeServer(listeners.get(1), handler);
+                    Socket missing = row.hasFirst ? row.hasSecond ? null : second.refuse() : first.refuse();
+                    Client client = Client.builder(row.address + ":" + port, TOKEN).rootCertificates(roots).build()) {
+                isTrue("the port is kept", missing == null || missing.isBound());
+                if (row.header.isEmpty()) {
+                    fails(LobsterException.Connection.class, row.toString(), client::describe);
+                } else {
+                    client.describe();
+                    equal("the header Host", row.header + ":" + port, host.get());
+                }
+                equal(row.toString(), List.of(row.first, row.second),
+                        List.of(first.connections.get(), second.connections.get()));
+            }
+        }
+    }
+
+    @Test
+    static void sdk04_Redirect() throws Exception {
+        try (FakeServer second = FakeServer.sending(FakeServer.text("ok"))) {
+            for (int status : new int[] {300, 301, 302, 303, 304, 307, 308}) {
+                String answer = answer(status, "text/plain", "Location: " + second.address() + "/v1/describe\r\n", "");
+                try (FakeServer first = FakeServer.sending(answer);
+                        Client client = new Client(first.address(), TOKEN)) {
+                    fails(LobsterException.Protocol.class, "read " + status, client::describe);
+                    fails(LobsterException.UnknownOutcome.class, "write " + status, () -> client.write(INSERT));
+                }
+            }
+            equal("the second server got a request", 0, second.connections.get());
+        }
+    }
+
+    @Test
+    static void sdk06_sdk07_NoTokenOrValueInText() throws Exception {
+        Client.Builder builder = Client.builder("https://db.example.com", TOKEN);
+        noMarks("builder", builder);
+        try (Client client = builder.build()) {
+            noMarks("client", client);
+        }
+        String body = "{\"error\":{\"code\":\"some_code\",\"detail\":\"" + VALUE + "\",\"message\":\""
+                + VALUE + " " + TOKEN + "\",\"hint\":\"" + VALUE + "\",\"start\":4,\"end\":6,\"position\":3}}";
+        var server = LobsterException.Server.class;
+        var auth = LobsterException.Auth.class;
+        for (Map.Entry<Integer, Class<? extends LobsterException>> row : Map.of(400, REQUEST, 401, auth, 403, auth,
+                404, REQUEST, 409, REQUEST, 413, REQUEST, 500, server, 507, server).entrySet()) {
+            String answer = answer(row.getKey(), "application/json", "Lobster-Request-Id: " + ID + "\r\n", body);
+            AtomicReference<String> token = new AtomicReference<>();
+            FakeServer.Handler handler = (request, out) -> {
+                token.set(request.header("authorization"));
+                return write(out, answer);
+            };
+            // Each answer has the same ID, and a client that uses a connection again refuses that.
+            try (FakeServer fake = new FakeServer(handler);
+                    Client client = Client.builder(fake.address(), TOKEN).reuseConnections(false).build()) {
+                // The server counts bytes: each of the first two chars has 2.
+                LobsterException error = fails(row.getValue(), "query", () -> client.query("\u00fc\u00fcab" + VALUE));
+                equal("the token arrives", "Bearer " + TOKEN, token.get());
+                equal("message", VALUE + " " + TOKEN, error.serverMessage());
+                equal("details", List.of(row.getKey(), "some_code", ID, "query", VALUE, 2, 4, 3),
+                        List.of(error.status(), error.code(), error.requestId(), error.operation(),
+                                error.serverHint(), error.start(), error.end(), error.position()));
+                var in = new ObjectInputStream(new ByteArrayInputStream(Tests.serialized(error)));
+                LobsterException copy = (LobsterException) in.readObject();
+                equal("a copy", List.of("some_code", "", "", -1),
+                        List.of(copy.code(), copy.serverMessage(), copy.serverHint(), copy.start()));
+                Class<? extends LobsterException> onWrite =
+                        row.getKey() == 500 ? LobsterException.UnknownOutcome.class : row.getValue();
+                fails(onWrite, "write", () -> client.write(INSERT));
+            }
+        }
+        for (Object object : dataObjects()) {
+            noMarks(object.getClass().getSimpleName(), object);
+        }
+    }
+
+    /** One object of each type with data. */
+    private static List<Object> dataObjects() {
+        Json json = new Json(VALUE);
+        Map<String, Object> record = Map.of(VALUE, VALUE);
+        State state = new State(record, false);
+        RecordChange change = new RecordChange(VALUE, 1, state, state);
+        Defaults defaults = new Defaults(VALUE, 1, record);
+        HistoryEntry entry = new HistoryEntry(1, Instant.EPOCH, VALUE, VALUE, 0, 1, false, state, state);
+        Stats stats = new Stats(VALUE, 1, 1, false, Duration.ZERO);
+        byte[] bytes = VALUE.getBytes(StandardCharsets.UTF_8);
+        return List.of(json, state, change, defaults, entry, stats, INSERT.get(0), Param.choice(VALUE),
+                Param.link(VALUE, 1), new Query(VALUE, record, 0, VALUE), new Appointment(LocalDateTime.MIN, VALUE),
+                new Result(List.of(VALUE), List.of(VALUE), List.of(List.of(VALUE)), stats, ID),
+                new WriteResult(List.of(1L), 1, List.of(defaults), false, json, ID),
+                new DryRunResult(List.of(change), 0, json, ID), new History(List.of(entry), List.of(change), 0, ID),
+                new NewFile(VALUE, VALUE, bytes), new StoredFile(VALUE, bytes, ID), new FileInfo(VALUE, VALUE, 1),
+                new Backup(VALUE, 1, ID));
+    }
+
+    @Test
+    static void sdk09_Tokens() {
+        for (String token : List.of("", " ", TOKEN + "\n", TOKEN + "\r\nX: y", "\u0000" + TOKEN, TOKEN + " ",
+                TOKEN + "\t", TOKEN + "\u007f", TOKEN + "\u00e9", TOKEN.repeat(60))) {
+            fails(CONFIG, "token", () -> new Client("https://db.example.com", token));
+        }
+        fails(CONFIG, "no token", () -> new Client("https://db.example.com", null));
+    }
+
+    /**
+     * A new method must be looked at here: no option may turn a check off, and nothing may put a value into the
+     * text of a query.
+     */
+    @Test
+    static void sdk03_sdk10_PublicMethods() throws Exception {
+        TreeSet<String> got = new TreeSet<>();
+        for (Class<?> type : List.of(Client.class, Client.Builder.class, LobsterException.class, Types.class,
+                Types.Param.class, Types.Change.class)) {
+            for (Method method : type.getDeclaredMethods()) {
+                if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()) {
+                    got.add(type.getSimpleName() + "." + method.getName());
+                }
+            }
+        }
+        equal("methods", new TreeSet<>(List.of("""
+                Builder.build Builder.connectTimeout Builder.reuseConnections Builder.rootCertificates
+                Builder.timeout Builder.toString
+                Change.delete Change.insert Change.operation Change.toString Change.undo Change.update
+                Client.backup Client.builder Client.close Client.describe Client.downloadFile Client.dryRun
+                Client.health Client.history Client.query Client.ready Client.toString Client.uploadFile Client.write
+                LobsterException.code LobsterException.end LobsterException.operation LobsterException.position
+                LobsterException.requestId LobsterException.serverHint LobsterException.serverMessage
+                LobsterException.start LobsterException.status
+                Param.choice Param.link Param.money Param.toString""".split("\\s+"))), got);
+
+        TreeSet<String> types = new TreeSet<>();
+        try (Stream<Path> files = Files.list(Path.of("src/main/java/io/github/alexandertyagunov/lobsterdb"))) {
+            for (Path file : files.toList()) {
+                String name = file.getFileName().toString().replace(".java", "");
+                if (Modifier.isPublic(Class.forName(Client.class.getPackageName() + "." + name).getModifiers())) {
+                    types.add(name);
+                }
+            }
+        }
+        equal("public types", new TreeSet<>(List.of("Client", "LobsterException", "Types")), types);
+    }
+
+    @Test
+    static void sdk11_PartsOfAnAddress() throws Exception {
+        AtomicReference<FakeServer.Request> got = new AtomicReference<>();
+        String file = answer(200, "application/octet-stream",
+                "Content-Disposition: attachment; filename*=UTF-8''a%20b.txt\r\n", "abc");
+        FakeServer.Handler handler = (request, out) -> {
+            got.set(request);
+            return write(out, request.method().equals("PUT") ? json("{\"committed\":true,\"change\":null}") : file);
+        };
+        try (FakeServer fake = new FakeServer(handler); Client client = new Client(fake.address(), TOKEN)) {
+            for (String name : List.of("/", "..", ".", "a/../b", "a&id=9", "a#b", "a%2e%2e", "a?b", "a=b", "a;b",
+                    "a+b c", "\u00fc\u4e16\ud83e\udd9e", "\"'\\")) {
+                StoredFile stored = client.downloadFile(new FilePlace(name, 7, name));
+                equal("name of the file", "a b.txt", stored.name());
+                equal("content", "abc", new String(stored.content(), StandardCharsets.UTF_8));
+                String[] parts = got.get().target().split("[?&=]");
+                equal("parts of " + name, 7, parts.length);
+                equal("target of " + name, List.of("/v1/file", "collection", name, "id", "7", "field", name),
+                        List.of(parts[0], parts[1], decoded(parts[2]), parts[3], parts[4], parts[5],
+                                decoded(parts[6])));
+            }
+            String name = "a&b=#%..\u00fc?.txt";
+            equal("no change", 0L, client.uploadFile(PLACE, new NewFile(name, "", new byte[0])));
+            equal("name", name, decoded(got.getAndSet(null).header("lobster-file-name")));
+            for (String wrong : List.of("", "a\nb", "a\r\nX: y", "a\u0000", "a\u007f", "a\u0085", "\ud800",
+                    "a".repeat(256), "\u00fc".repeat(128))) {
+                fails(REQUEST, "collection", () -> client.downloadFile(new FilePlace(wrong, 1, "f")));
+                fails(REQUEST, "field", () -> client.downloadFile(new FilePlace("c", 1, wrong)));
+                fails(REQUEST, "name", () -> client.uploadFile(PLACE, new NewFile(wrong, "", new byte[0])));
+            }
+            for (String wrong : List.of("..", ".", "../a", "..\\a", "/etc/a", "C:a", " . ", "a\u202egnp.exe",
+                    "a\u200b", "a\u2028b")) {
+                fails(REQUEST, wrong, () -> client.uploadFile(PLACE, new NewFile(wrong, "", new byte[0])));
+            }
+            fails(REQUEST, "id", () -> client.downloadFile(new FilePlace("c", 0, "f")));
+            equal("a wrong name was sent", null, got.get());
+        }
+    }
+
+    private static String decoded(String text) {
+        // URLDecoder makes a space from +, and the client must never send a plain +.
+        isTrue("a plain +", !text.contains("+"));
+        return URLDecoder.decode(text, StandardCharsets.UTF_8);
+    }
+
+    @Test
+    static void sdk15_NameOfADownload() throws Exception {
+        AtomicReference<String> header = new AtomicReference<>();
+        FakeServer.Handler handler = (request, out) -> write(out, answer(200, "application/octet-stream",
+                "Content-Disposition: " + header.get() + "\r\n", ""));
+        try (FakeServer fake = new FakeServer(handler); Client client = new Client(fake.address(), TOKEN)) {
+            for (String name : List.of("..%2F..%2Fa", "%2Fetc%2Fpasswd", "..%5Ca", "C%3Aa", "..", "a%00b", "a%0Ab", "",
+                    "%FF", "a%", "a%2", "a%c3%bc", "a;b", "a\"", "a~")) {
+                header.set("attachment; filename*=UTF-8''" + name);
+                fails(LobsterException.Protocol.class, name, () -> client.downloadFile(PLACE));
+            }
+            header.set("inline; filename=a");
+            fails(LobsterException.Protocol.class, "other form", () -> client.downloadFile(PLACE));
+            header.set("attachment; filename*=UTF-8''%C3%BC%20a.txt");
+            equal("name", "\u00fc a.txt", client.downloadFile(PLACE).name());
+        }
+    }
+
+    @Test
+    static void sdk17_bld01_bld06_FilesOfTheSdk() throws Exception {
+        List<String> files = new ArrayList<>();
+        try (Stream<Path> all = Files.walk(Path.of(""))) {
+            for (Path file : all.filter(Files::isRegularFile).filter(f -> !f.startsWith(".git")).toList()) {
+                files.add(file.toString().replace("io/github/alexandertyagunov/lobsterdb/", ""));
+                String text = Files.readString(file);
+                // In two parts, so this file does not have them.
+                for (String secret : List.of("lob" + "_", "PRIVATE " + "KEY-----", "/Use" + "rs/", "/ho" + "me/",
+                        "Bearer" + " ey")) {
+                    isTrue(file + " has " + secret, !text.contains(secret));
+                }
+            }
+        }
+        equal("files", new TreeSet<>(List.of("""
+                .gitignore LICENSE README.md scripts/check.sh src/example/java/FilesExample.java src/example/java/QueryExample.java
+                src/example/java/WriteExample.java src/main/java/Address.java src/main/java/Answers.java
+                src/main/java/Client.java src/main/java/Connections.java src/main/java/JsonReader.java
+                src/main/java/LobsterException.java src/main/java/Transport.java src/main/java/Types.java
+                src/main/java/Values.java src/main/java/Watch.java src/main/java/Wire.java
+                src/main/java/module-info.java src/test/java/ConnectionTest.java
+                src/test/java/ContractTest.java src/test/java/FakeServer.java
+                src/test/java/HttpTest.java src/test/java/ProcessTest.java src/test/java/SecurityTest.java
+                src/test/java/ServerTest.java src/test/java/Tests.java src/test/java/TlsTest.java
+                src/test/java/ValuesTest.java""".split("\\s+"))), new TreeSet<>(files));
+        String module = Files.readString(Path.of("src/main/java/module-info.java"));
+        isTrue("the module needs another one", !module.contains("requires"));
+    }
+
+    @Test
+    static void readmeQuotesTheExamples() throws Exception {
+        StringBuilder examples = new StringBuilder();
+        for (String name : List.of("QueryExample", "WriteExample", "FilesExample")) {
+            examples.append(Files.readString(Path.of("src/example/java", name + ".java")));
+        }
+        String[] blocks = Files.readString(Path.of("README.md")).split("```java\n");
+        equal("examples in the README", 3, blocks.length - 1);
+        for (int i = 1; i < blocks.length; i++) {
+            String block = blocks[i].substring(0, blocks[i].indexOf("```"));
+            String body = block.indent(8).replaceAll("(?m)^ +$", "");
+            isTrue("no example has this text:\n" + block, examples.indexOf("{\n" + body + "    }\n") >= 0);
+        }
+    }
+}

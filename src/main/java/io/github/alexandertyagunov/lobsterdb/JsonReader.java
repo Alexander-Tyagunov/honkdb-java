@@ -1,0 +1,369 @@
+package io.github.alexandertyagunov.lobsterdb;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+/**
+ * Reads JSON as RFC 8259 defines it, and makes only plain data. It refuses two equal names in an object, text
+ * that is not UTF-8, and too many levels.
+ */
+final class JsonReader {
+    /** The limit of the server for a request. */
+    static final int MAX_REQUEST_DEPTH = 64;
+    /** An answer has the values of a request inside its own lists and objects. */
+    static final int MAX_ANSWER_DEPTH = 128;
+    /** The names of an object must be in memory to find two equal ones. The server permits 2,000. */
+    private static final int MAX_NAMES = 10_000;
+    /** The largest float has 309 digits. */
+    private static final int MAX_NUMBER = 400;
+
+    /** The text is not the JSON that the caller expects. It never tells why, because that can show data. */
+    static final class Wrong extends RuntimeException {
+        private static final long serialVersionUID = 1;
+
+        Wrong() {
+            super("not the expected JSON", null, false, false);
+        }
+    }
+
+    private final byte[] text;
+    private final CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder();
+    private int at;
+    /** The number of levels that can still start. */
+    private int levels;
+
+    private JsonReader(byte[] text, int levels) {
+        this.text = text;
+        this.levels = levels;
+    }
+
+    /** Reads one complete text. */
+    static <T> T read(byte[] text, int levels, Function<JsonReader, T> read) {
+        JsonReader reader = new JsonReader(text, levels);
+        T value = read.apply(reader);
+        if (reader.next() != 0) {
+            throw new Wrong();
+        }
+        return value;
+    }
+
+    /** Checks the next value, moves past it and returns a reader for it, for a value that needs a later one. */
+    JsonReader later() {
+        JsonReader reader = new JsonReader(text, levels);
+        reader.at = at;
+        skip();
+        return reader;
+    }
+
+    /** The first byte of the next token, or 0 at the end. A real 0 is also not JSON. */
+    private byte next() {
+        while (at < text.length) {
+            byte b = text[at];
+            if (b != ' ' && b != '\n' && b != '\r' && b != '\t') {
+                return b;
+            }
+            at++;
+        }
+        return 0;
+    }
+
+    private void take(char wanted) {
+        if (next() != wanted) {
+            throw new Wrong();
+        }
+        at++;
+    }
+
+    private boolean takeIf(char wanted) {
+        boolean isNext = next() == wanted;
+        at += isNext ? 1 : 0;
+        return isNext;
+    }
+
+    /** Reads an object. The member must read or skip the value of the name that it gets. */
+    void object(Consumer<String> member) {
+        take('{');
+        enter();
+        if (!takeIf('}')) {
+            Set<String> names = new HashSet<>();
+            do {
+                String name = string();
+                if (!names.add(name) || names.size() > MAX_NAMES) {
+                    throw new Wrong();
+                }
+                take(':');
+                member.accept(name);
+            } while (takeIf(','));
+            take('}');
+        }
+        levels++;
+    }
+
+    /**
+     * Reads an object of the API, whose names have only small letters. A known name with a capital letter is an
+     * error: another reader could take it for the real one. Names of collections and fields need {@link #object}.
+     */
+    void members(Set<String> known, Consumer<String> member) {
+        object(name -> {
+            String small = name.toLowerCase(Locale.ROOT);
+            if (!small.equals(name) && known.contains(small)) {
+                throw new Wrong();
+            }
+            member.accept(name);
+        });
+    }
+
+    /** Reads an array. The item must read or skip one value. */
+    void items(Runnable item) {
+        take('[');
+        enter();
+        if (!takeIf(']')) {
+            do {
+                item.run();
+            } while (takeIf(','));
+            take(']');
+        }
+        levels++;
+    }
+
+    /** Reads an array with at most max items. */
+    <T> List<T> array(int max, Function<JsonReader, T> item) {
+        List<T> items = new ArrayList<>();
+        items(() -> {
+            if (items.size() == max) {
+                throw new Wrong();
+            }
+            items.add(item.apply(this));
+        });
+        return items;
+    }
+
+    private void enter() {
+        if (--levels < 0) {
+            throw new Wrong();
+        }
+    }
+
+    /** Reads null if it is next. */
+    boolean isNull() {
+        if (next() != 'n') {
+            return false;
+        }
+        word("null");
+        return true;
+    }
+
+    /** Tells if a text is next. */
+    boolean isText() {
+        return next() == '"';
+    }
+
+    boolean bool() {
+        boolean isTrue = next() == 't';
+        word(isTrue ? "true" : "false");
+        return isTrue;
+    }
+
+    private void word(String word) {
+        for (int i = 0; i < word.length(); i++, at++) {
+            if (at == text.length || text[at] != word.charAt(i)) {
+                throw new Wrong();
+            }
+        }
+    }
+
+    /** Reads a number as its text, so no digit is lost. */
+    String number() {
+        next();
+        int start = at;
+        at += peek('-') ? 1 : 0;
+        if (peek('0')) {
+            at++;
+        } else {
+            digits();
+        }
+        if (peek('.')) {
+            at++;
+            digits();
+        }
+        if (peek('e') || peek('E')) {
+            at++;
+            at += peek('+') || peek('-') ? 1 : 0;
+            digits();
+        }
+        if (at - start > MAX_NUMBER) {
+            throw new Wrong();
+        }
+        return new String(text, start, at - start, StandardCharsets.ISO_8859_1);
+    }
+
+    private boolean peek(char wanted) {
+        return at < text.length && text[at] == wanted;
+    }
+
+    private void digits() {
+        int start = at;
+        while (at < text.length && text[at] >= '0' && text[at] <= '9') {
+            at++;
+        }
+        if (at == start) {
+            throw new Wrong();
+        }
+    }
+
+    /** Reads a number of things, which is a JSON number. null is 0. */
+    long count() {
+        try {
+            long count = isNull() ? 0 : Long.parseLong(number());
+            if (count >= 0) {
+                return count;
+            }
+        } catch (NumberFormatException e) {
+            // The same error as for a negative number.
+        }
+        throw new Wrong();
+    }
+
+    /** Reads an integer, which is a string in an answer: many languages lose digits of a JSON number. */
+    long integer() {
+        String digits = string();
+        int start = digits.startsWith("-") ? 1 : 0;
+        if (digits.length() == start || digits.length() > start + 19
+                || !digits.chars().skip(start).allMatch(c -> c >= '0' && c <= '9')) {
+            throw new Wrong();
+        }
+        try {
+            return Long.parseLong(digits);
+        } catch (NumberFormatException e) {
+            throw new Wrong();
+        }
+    }
+
+    /** Reads the id of a record. */
+    long id() {
+        long id = integer();
+        if (id <= 0) {
+            throw new Wrong();
+        }
+        return id;
+    }
+
+    /** Reads a text. null is an empty one. */
+    String text() {
+        return isNull() ? "" : string();
+    }
+
+    String string() {
+        take('"');
+        StringBuilder built = null;
+        int start = at;
+        boolean isAscii = true;
+        while (true) {
+            if (at == text.length) {
+                throw new Wrong();
+            }
+            byte b = text[at];
+            if (b == '"') {
+                String part = decode(start, isAscii);
+                at++;
+                if (built == null) {
+                    return part;
+                }
+                String all = built.append(part).toString();
+                checkSurrogates(all);
+                return all;
+            }
+            if (b == '\\') {
+                built = built == null ? new StringBuilder() : built;
+                built.append(decode(start, isAscii));
+                at++;
+                built.append(escape());
+                start = at;
+                isAscii = true;
+            } else if (b >= 0 && b < ' ') {
+                throw new Wrong();
+            } else {
+                isAscii &= b > 0;
+                at++;
+            }
+        }
+    }
+
+    private String decode(int start, boolean isAscii) {
+        if (isAscii) {
+            return new String(text, start, at - start, StandardCharsets.ISO_8859_1);
+        }
+        try {
+            return decoder.decode(ByteBuffer.wrap(text, start, at - start)).toString();
+        } catch (CharacterCodingException e) {
+            throw new Wrong();
+        }
+    }
+
+    private char escape() {
+        if (at == text.length) {
+            throw new Wrong();
+        }
+        byte b = text[at++];
+        return switch (b) {
+            case '"', '\\', '/' -> (char) b;
+            case 'b' -> '\b';
+            case 'f' -> '\f';
+            case 'n' -> '\n';
+            case 'r' -> '\r';
+            case 't' -> '\t';
+            case 'u' -> {
+                int code = 0;
+                for (int i = 0; i < 4; i++) {
+                    int digit = at < text.length && text[at] > 0 ? Character.digit(text[at++], 16) : -1;
+                    if (digit < 0) {
+                        throw new Wrong();
+                    }
+                    code = code << 4 | digit;
+                }
+                yield (char) code;
+            }
+            default -> throw new Wrong();
+        };
+    }
+
+    private static void checkSurrogates(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.isSurrogate(c)) {
+                if (Character.isLowSurrogate(c) || ++i == text.length() || !Character.isLowSurrogate(text.charAt(i))) {
+                    throw new Wrong();
+                }
+            }
+        }
+    }
+
+    /** Checks the next value and moves past it. */
+    void skip() {
+        switch (next()) {
+            case '{' -> object(name -> skip());
+            case '[' -> items(this::skip);
+            case '"' -> string();
+            case 't', 'f' -> bool();
+            case 'n' -> isNull();
+            default -> number();
+        }
+    }
+
+    /** Checks the next value and returns its text. */
+    Types.Json json() {
+        next();
+        int start = at;
+        skip();
+        return new Types.Json(new String(text, start, at - start, StandardCharsets.UTF_8));
+    }
+}

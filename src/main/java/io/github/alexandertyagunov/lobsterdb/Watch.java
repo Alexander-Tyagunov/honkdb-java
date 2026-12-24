@@ -1,0 +1,92 @@
+package io.github.alexandertyagunov.lobsterdb;
+
+import java.io.IOException;
+import java.net.Socket;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Ends one call when its time is over or its thread is interrupted. It closes the connection, because no timeout of
+ * a socket covers a write, and none covers a server that sends one byte at a time.
+ */
+final class Watch implements AutoCloseable {
+    private static final long STEP = 50;
+
+    /** Why a call must end. */
+    enum End { NONE, TIME, INTERRUPT }
+
+    private final Thread caller = Thread.currentThread();
+    private final long start = System.nanoTime();
+    private final long limit;
+    private final ScheduledFuture<?> task;
+    private long phaseEnd = Long.MAX_VALUE;
+    private Socket socket;
+    private End end = End.NONE;
+
+    /**
+     * Starts the time of a call.
+     *
+     * @param limit the time for the call in nanoseconds
+     */
+    Watch(ScheduledExecutorService timer, long limit) {
+        this.limit = limit;
+        task = timer.scheduleWithFixedDelay(this::look, STEP, STEP, TimeUnit.MILLISECONDS);
+    }
+
+    private long used() {
+        return System.nanoTime() - start;
+    }
+
+    /** The nanoseconds that are left for the call and for its present phase. It is 0 when the time is over. */
+    synchronized long left() {
+        return Math.max(0, Math.min(limit, phaseEnd) - used());
+    }
+
+    /** Starts a phase with its own limit, such as a connection. */
+    synchronized void phase(long nanos) {
+        phaseEnd = used() + nanos;
+    }
+
+    synchronized void endPhase() {
+        phaseEnd = Long.MAX_VALUE;
+    }
+
+    /** Looks at the time now, and returns why the call must end. */
+    synchronized End look() {
+        if (end == End.NONE) {
+            if (caller.isInterrupted()) {
+                end = End.INTERRUPT;
+            } else if (left() == 0) {
+                end = End.TIME;
+            }
+        }
+        if (end != End.NONE && socket != null) {
+            try {
+                socket.close();
+            } catch (IOException e) {
+                // It cannot be used, and that is the aim.
+            }
+            socket = null;
+        }
+        return end;
+    }
+
+    /** Closes this connection when the call must end. */
+    synchronized void guard(Socket connection) {
+        socket = connection;
+        look();
+    }
+
+    /** Stops to guard. It returns false when the connection is closed already. */
+    synchronized boolean release() {
+        boolean isOpen = socket != null;
+        socket = null;
+        return isOpen;
+    }
+
+    @Override
+    public void close() {
+        task.cancel(false);
+    }
+}
