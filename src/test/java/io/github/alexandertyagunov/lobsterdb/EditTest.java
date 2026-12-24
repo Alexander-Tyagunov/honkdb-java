@@ -368,6 +368,21 @@ final class EditTest {
             }
             equal("writes", 0, server.bodies.size());
         }
+        // The time ends after record_changed, before there is a second write. No answer comes to the second read.
+        try (EditServer server = EditServer.stock("changed", "saved");
+                FakeServer held = new FakeServer((request, out) -> {
+                    if (request.target().equals("/v1/query") && server.reads.size() == 1) {
+                        sleep(1500);
+                        return false;
+                    }
+                    return server.answers(request, out);
+                });
+                Client client = Client.builder(held.address(), TOKEN).timeout(Duration.ofMillis(600)).build()) {
+            AtomicInteger runs = new AtomicInteger();
+            isTold.apply("the time ends after a change", fails(LobsterException.Timeout.class, "after a change",
+                    () -> client.edit("products", 7, List.of("stock"), sell(runs))));
+            equal("runs and writes", List.of(1, 1), List.of(runs.get(), server.bodies.size()));
+        }
         try (FakeServer fake = new FakeServer((request, out) -> false);
                 Client client = new Client(fake.address(), TOKEN)) {
             isTold.apply("a lost read", fails(LobsterException.Connection.class, "a lost read",
