@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -40,6 +41,8 @@ final class Answers {
             "inserted_ids", "message", "more", "name", "plan", "position", "reason", "record", "records", "rows",
             "scanned", "schema", "size", "start", "states", "stats", "triggers", "truncated", "type", "types",
             "undoes");
+    /** The names in the answer about keys. */
+    private static final Set<String> KEY_NAMES = Set.of("idempotency", "seconds");
 
     private Answers() {}
 
@@ -176,7 +179,34 @@ final class Answers {
         List<Defaults> defaults =
                 read.defaults == null ? List.of() : read.defaults.array(changes, read.records::defaults);
         return new WriteResult(
-                needed(read.ids), read.change, defaults, !read.isComplete, read.triggers, requestId);
+                needed(read.ids), read.change, defaults, !read.isComplete, read.triggers, isReplayed, requestId);
+    }
+
+    /** Reads how long the server keeps the key of a write, in nanoseconds. It is 0 when the server has no keys. */
+    static long keyLife(byte[] body) {
+        // More than each real value, and far from the limit of the calculation.
+        long most = TimeUnit.DAYS.toSeconds(365);
+        long[] seconds = {0};
+        JsonReader.read(body, JsonReader.MAX_ANSWER_DEPTH, in -> {
+            in.members(KEY_NAMES, outer -> {
+                if (!outer.equals("idempotency")) {
+                    in.skip();
+                } else if (!in.isNull()) {
+                    in.members(KEY_NAMES, name -> {
+                        if (name.equals("seconds")) {
+                            seconds[0] = in.count();
+                        } else {
+                            in.skip();
+                        }
+                    });
+                    if (seconds[0] <= 0) {
+                        throw new Wrong();
+                    }
+                }
+            });
+            return null;
+        });
+        return TimeUnit.SECONDS.toNanos(Math.min(seconds[0], most));
     }
 
     /** Reads the id of a new record. Only in a repeated answer, 0 stands for an id that the server does not tell. */

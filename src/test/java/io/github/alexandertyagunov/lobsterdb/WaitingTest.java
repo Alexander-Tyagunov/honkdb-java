@@ -22,7 +22,8 @@ final class WaitingTest {
     private WaitingTest() {}
 
     private static Client client(String scheme, int port, String roots) {
-        Client.Builder builder = Client.builder(scheme + "://127.0.0.1:" + port, TOKEN);
+        // These tests count requests, so the client must not ask about keys.
+        Client.Builder builder = Client.builder(scheme + "://127.0.0.1:" + port, TOKEN).writeKeys(false);
         return (roots.isEmpty() ? builder : builder.rootCertificates(roots.getBytes(StandardCharsets.UTF_8))).build();
     }
 

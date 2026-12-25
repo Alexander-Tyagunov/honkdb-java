@@ -11,6 +11,9 @@
 Use LobsterDB 0.2.0 or later. It sends back the header `Lobster-Request-Check`, and the client refuses each answer
 without it. Some builds with the number 0.1.0 do this too, but they do not read each `float` exactly.
 
+With `writeKeys(true)`, the client writes keys into the database when the server supports them. After the first one,
+LobsterDB 0.1.0 cannot open the database. The option is off by default.
+
 ## Not tested
 
 - Linux and Windows.

@@ -35,6 +35,15 @@ final class Wire implements Closeable {
     private static final Pattern LENGTH = Pattern.compile("[0-9]{1,15}");
     private static final Pattern CHUNK = Pattern.compile("([0-9a-fA-F]{1,8})[ \\t]*(?:;.*)?");
 
+    /** More bytes came after the answer. */
+    static final class TwoAnswers extends IOException {
+        private static final long serialVersionUID = 1;
+
+        TwoAnswers() {
+            super("there are two answers");
+        }
+    }
+
     /** The answer has the form of HTTP, but it is not one that this client accepts. */
     static final class Refused extends IOException {
         private static final long serialVersionUID = 1;
@@ -231,7 +240,7 @@ final class Wire implements Closeable {
         // one to that request.
         boolean hasMore = at < end || in.available() > 0;
         if (hasMore && isUsedAgain) {
-            throw new IOException("there are two answers");
+            throw new TwoAnswers();
         }
         isWhole = !hasMore && connection.stream().noneMatch(v -> v.toLowerCase(Locale.ROOT).contains("close"));
         return body.toByteArray();

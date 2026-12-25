@@ -60,11 +60,25 @@ final class FakeServer implements AutoCloseable {
     private final ServerSocket listener;
     private final Set<Socket> open = ConcurrentHashMap.newKeySet();
     private final Handler handler;
+    private final boolean hidesInfo;
 
     FakeServer(ServerSocket listener, Handler handler) {
+        this(listener, handler, true);
+    }
+
+    private FakeServer(ServerSocket listener, Handler handler, boolean hidesInfo) {
         this.listener = listener;
         this.handler = handler;
+        this.hidesInfo = hidesInfo;
         start(this::accept);
+    }
+
+    /**
+     * The handler of this server also gets the question if it keeps keys. Each other server says no by itself and does
+     * not count it, because most tests look at the one request of a call.
+     */
+    static FakeServer withInfo(Handler handler) throws IOException {
+        return new FakeServer(listen("127.0.0.1", 0), handler, false);
     }
 
     FakeServer(Handler handler) throws IOException {
@@ -179,8 +193,12 @@ final class FakeServer implements AutoCloseable {
             boolean isOpen = true;
             while (isOpen) {
                 Request request = read(in);
-                requests.incrementAndGet();
                 out.check = request.header(CHECK.toLowerCase(Locale.ROOT));
+                if (hidesInfo && request.target().equals("/v1/info")) {
+                    write(out, json(KeysTest.WITHOUT_KEYS));
+                    continue;
+                }
+                requests.incrementAndGet();
                 isOpen = handler.answer(request, out);
             }
         } catch (IOException e) {

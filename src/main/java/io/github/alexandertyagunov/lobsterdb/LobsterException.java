@@ -170,6 +170,27 @@ public abstract sealed class LobsterException extends RuntimeException {
         return this instanceof Connection ? new Connection(operation, all) : this;
     }
 
+    /** The error of a write, made from that of the question before it. It is a new object, for its own thread. */
+    LobsterException asNotSent(String write) {
+        Facts facts = new Facts(write, status, code, requestId, text());
+        String all = reason + (reason.isEmpty() ? "" : ": ")
+                + "the client could not ask the server about keys, nothing was sent";
+        if (this instanceof Auth) {
+            return new Auth(facts, all);
+        } else if (this instanceof Busy) {
+            return new Busy(facts, all);
+        } else if (this instanceof Connection) {
+            return new Connection(write, all);
+        } else if (this instanceof Server) {
+            return new Server(facts, all);
+        } else if (this instanceof Timeout) {
+            return new Timeout(facts, all);
+        } else if (this instanceof Protocol) {
+            return new Protocol(facts, all);
+        }
+        return this instanceof Config ? new Config(all) : new Request(facts, all);
+    }
+
     static Request refuse(String reason) {
         return new Request(Facts.of(""), reason);
     }

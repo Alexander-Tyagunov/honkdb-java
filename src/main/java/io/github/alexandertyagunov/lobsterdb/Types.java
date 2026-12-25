@@ -227,7 +227,7 @@ public final class Types {
             if (!operation.equals("update") && !operation.equals("delete")) {
                 throw LobsterException.refuse("only an update or a delete can expect values");
             }
-            if (values.isEmpty()) {
+            if (values == null || values.isEmpty()) {
                 throw LobsterException.refuse("expecting needs at least one value");
             }
             Map<String, Object> all = new LinkedHashMap<>(members);
@@ -242,7 +242,8 @@ public final class Types {
 
         /**
          * Any other operation of the server, such as "create_collection", with its members. A member can also
-         * be a {@link List} or a {@link Map}.
+         * be a {@link List} or a {@link Map}. When the members have "expected", it needs at least one value, as in
+         * {@link #expecting}.
          */
         public static Change operation(String operation, Map<String, ?> members) {
             return new Change(operation, members);
@@ -269,17 +270,20 @@ public final class Types {
      * The answer to a write that is on the disk.
      *
      * @param insertedIds one entry for each new record, in the order of the changes. An entry is empty when the server
-     *     does not tell the id. This is only so in a repeated answer, and this client asks for none
+     *     does not tell the id. This is only so when replayed is true
      * @param change the number in the history. It is 0 when the database keeps none, when nothing changed, and
      *     for a token with a role of the database
      * @param defaults the values that the server added to new records
      * @param areDefaultsCut true when some defaults are missing here, because there are too many
      * @param triggers the triggers that ran, or null
-     * @param requestId finds the call in the log of the server
+     * @param replayed true when an earlier try of this call saved the changes, and its answer was lost. Then defaults
+     *     is empty and triggers is null, also when the server added values or ran triggers. See
+     *     {@link Client.Builder#writeKeys}
+     * @param requestId finds the call in the log of the server. When replayed is true, it is that of the last try
      */
     public record WriteResult(
             List<OptionalLong> insertedIds, long change, List<Defaults> defaults, boolean areDefaultsCut, Json triggers,
-            String requestId) {
+            boolean replayed, String requestId) {
         @Override
         public String toString() {
             return "WriteResult(change " + change + ", " + insertedIds.size() + " new records)";

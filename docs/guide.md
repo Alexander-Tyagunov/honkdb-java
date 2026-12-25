@@ -147,6 +147,9 @@ When one of them is different now, `write` saves nothing of the call, and the er
 the number of the change. The client does not repeat the write. Read the record again before you decide. `null` is for a
 field without a value.
 
+The client refuses `expecting` without a value, and a `Change.operation` whose `expected` is `null` or empty. It sends
+nothing, and the error is `Request`. To write without a comparison, leave `expected` out.
+
 Without `edit` or `expecting`, the later write replaces the fields that it has.
 
 ## Write
@@ -176,7 +179,8 @@ answer can be empty, because the server does not tell each token the next id. Th
 [history](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#history-and-undo), so that others see why.
 
 `insertedIds()` has the id of each new record, in the order of the changes. An entry is empty when the server does not
-tell the id. The server does this only when it repeats an earlier answer, and this client never asks for that.
+tell the id. The server does this only when it repeats an earlier answer, see
+[Repeat a write safely](#repeat-a-write-safely).
 
 `Change.undo` takes back an earlier change. `Change.operation` sends each other operation of the server, such as
 `create_collection`. [Fields and rules](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/fields.md#make-a-collection)
@@ -185,8 +189,8 @@ shows the operations that change the schema, and
 
 ### When the answer is lost
 
-After `UnknownOutcome`, the changes can be saved or not. The client never sends a write again. Look for something that
-only this write has, such as the number of an order. Send the changes again only when it is not there.
+After `UnknownOutcome`, the changes can be saved or not. Look for something that only this write has, such as the number
+of an order. Send the changes again only when it is not there.
 
 This error has no cause, and it is not a `Timeout` or a `Connection`. So a helper that repeats after one of them does
 not repeat the write.
@@ -197,6 +201,48 @@ too.
 
 A defect of the client after it sent a write also ends with `UnknownOutcome`. Only an `OutOfMemoryError` passes through
 as it is, because the program must see it. After a write, handle it like `UnknownOutcome`.
+
+### Repeat a write safely
+
+By default, the client never sends a write again. With `writeKeys(true)`, `write` and `edit` can do it after a lost
+answer:
+
+```text
+Client.builder(address, token).writeKeys(true).build()
+```
+
+Each write then has a random key. The server saves the key together with the changes. When the same write comes again
+with this key, the server saves nothing and repeats its first answer.
+
+**Warning: LobsterDB 0.1.0 cannot open the database after the first write with a key.** Make a backup before you turn
+the option on, if you could need the earlier version again.
+
+- The option helps when a connection breaks, or when a proxy hides the answer of the server. It does not help when the
+  server is slow, because all tries together have the time limit of one call.
+- The client sends a write at most 3 times. It does not repeat an answer of the server itself, such as `not_unique`.
+- Before the first write, the client asks the server if it keeps keys. This is one more request. It keeps the answer for
+  10 minutes, and asks again before it repeats a write. When this request fails, the write is not sent.
+- When the server keeps no keys, the client writes without one and repeats nothing. This is so for an earlier server, for
+  a database with the first file format, and when the token or a proxy does not permit `/v1/info`.
+- The client looks at two clocks, that of the computer and one that nobody can set. When more than half of the time that
+  the server keeps a key is over on one of them, it does not repeat the write. It does not do it either when the clock
+  of the computer went back. When the time of the call is over before the first try, it sends nothing, and the error is
+  `Timeout`.
+- All servers behind the address must be one LobsterDB with one database. Do not use the option with several copies of a
+  database, because a copy does not know the keys of the others. A database from a backup does not have the later keys
+  either, so stop the programs that write before you restore one.
+
+`replayed()` of the result is true when the answer is a repeated one. Such an answer has no `defaults()`, and the id of a
+new record can be empty.
+
+`UnknownOutcome` stays possible, for example when all tries fail. **Look before you call `write` again**, because a new
+call has a new key, so the server cannot know that it is the same write.
+
+A write can also arrive late, for example after the computer was asleep. A key does not prevent this. `edit` and
+`expecting` do: they do not replace newer data.
+
+The server keeps at most 200,000 keys for one token. With keys that it keeps for about 70 minutes, this is about 47
+writes in each second. After that, it answers `Busy`. Put several changes into one write when you have more.
 
 ## Files
 
@@ -305,9 +351,9 @@ connection. This is slower.
 The client repeats a read at most two times: after a broken connection, and after the status 429 or 503 when the answer
 has the header `Retry-After`. It waits for the time in this header, at most 10 s, and never longer than the time of the
 call. The reads are `describe`, `query`, `history`, `downloadFile`, `health` and `ready`. A busy server is an answer for
-`ready`, so this call does not wait for it. The client repeats no write, no backup and no `dryRun`.
-`edit` makes a new write after it has read the record again, and only when the server told that the earlier one saved
-nothing.
+`ready`, so this call does not wait for it. The client repeats no upload, no backup and no `dryRun`, and a write only
+with [`writeKeys(true)`](#repeat-a-write-safely). `edit` makes a new write after it has read the record again, and only
+when the server told that the earlier one saved nothing.
 
 ## Tests
 

@@ -14,6 +14,7 @@ import io.github.alexandertyagunov.lobsterdb.Tests.Test;
 import io.github.alexandertyagunov.lobsterdb.Types.Appointment;
 import io.github.alexandertyagunov.lobsterdb.Types.Change;
 import io.github.alexandertyagunov.lobsterdb.Types.EditFunction;
+import io.github.alexandertyagunov.lobsterdb.Types.Json;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.math.BigDecimal;
@@ -154,6 +155,33 @@ final class EditTest {
             fails(REQUEST, "insert", () -> Change.insert("products", old).expecting(old));
             fails(REQUEST, "undo", () -> Change.undo(3).expecting(old));
             equal("writes", 5, server.bodies.size());
+        }
+    }
+
+    /** Values of expected that compare nothing. */
+    static List<Object> noExpectedValues() {
+        List<Object> all = new ArrayList<>(List.of(Map.of(), new HashMap<>(), new Json("null"), new Json(" null\n"),
+                new Json("{}"), new Json(" {\t} ")));
+        all.add(null);
+        return all;
+    }
+
+    @Test
+    static void expectedOfAnOperation() throws Exception {
+        try (EditServer server = EditServer.stock("saved"); Client client = server.client()) {
+            for (String operation : List.of("update", "delete")) {
+                for (Object expected : noExpectedValues()) {
+                    Map<String, Object> members = new HashMap<>(Map.of("collection", "products", "id", 7));
+                    members.put("expected", expected);
+                    List<Change> changes = List.of(Change.operation(operation, members));
+                    String name = operation + " " + expected;
+                    LobsterException error = fails(REQUEST, name, () -> client.write(changes));
+                    isTrue(name + ": " + error, error.getMessage().contains("expected needs at least one value"));
+                    fails(REQUEST, name, () -> client.dryRun(changes));
+                }
+            }
+            fails(REQUEST, "null", () -> Change.delete("products", 7).expecting(null));
+            equal("writes", 0, server.bodies.size());
         }
     }
 

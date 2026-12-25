@@ -143,7 +143,7 @@ final class ConformanceTest {
                         second.send(json, one);
                     } else {
                         byClient++;
-                        wrong.addAll(asked.problems(want, hasWrongId(one)));
+                        wrong.addAll(asked.problems(want, hasWrongId(one) || hasEmptyExpected(one)));
                     }
                     isTrue("two cases have the name " + one.get("name"),
                             earlier.put((String) one.get("name"), same) == null);
@@ -162,7 +162,7 @@ final class ConformanceTest {
 
     /** What the client made of an answer: the number of rows, or an error. */
     private record Asked(int rows, LobsterException error) {
-        List<String> problems(Map<String, Object> want, boolean hasWrongId) {
+        List<String> problems(Map<String, Object> want, boolean canRefuse) {
             int status = Integer.parseInt(((Num) want.get("status")).text());
             if (status == 200) {
                 Object body = want.get("has") == null ? want.get("json") : want.get("has");
@@ -177,7 +177,7 @@ final class ConformanceTest {
                     && error.status() == status
                     && (want.get("code") == null || want.get("code").equals(error.code()));
             // The client refuses some wrong requests itself, and then there is no status.
-            boolean isRefusedHere = (status == 400 && want.get("code") == null || hasWrongId)
+            boolean isRefusedHere = (status == 400 && want.get("code") == null || canRefuse)
                     && error instanceof LobsterException.Request && error.status() == 0;
             return isRight || isRefusedHere ? List.of() : List.of("the client has the error " + error);
         }
@@ -209,6 +209,15 @@ final class ConformanceTest {
             }
         }
         return false;
+    }
+
+    /** Tells if a write has an expected without a value. The client refuses it before the server can. */
+    private static boolean hasEmptyExpected(Map<String, Object> one) {
+        if (!(one.get("json") instanceof Map<?, ?> body)) {
+            return false;
+        }
+        return Cases.list(body.get("changes")).stream().map(Cases::object).anyMatch(
+                change -> change.containsKey("expected") && Cases.object(change.get("expected")).isEmpty());
     }
 
     private static boolean isRecordId(String text) {
