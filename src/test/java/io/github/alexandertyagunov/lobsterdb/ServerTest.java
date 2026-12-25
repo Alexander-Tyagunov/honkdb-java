@@ -31,6 +31,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -421,7 +422,10 @@ final class ServerTest {
             long old = (Long) client.query(quantity).rows().get(0).get(0);
             String out = runExamples("http://127.0.0.1:" + server.port, server.token("admin"));
             String after = products(client);
-            equal("output", "3\n1\n" + after, out);
+            Object count = client.query("products | agg count()").rows().get(0).get(0);
+            equal("output", "3\n1\n" + after + "country " + count + " Optional[[]]\n", out);
+            equal("the new file", "24.50 EUR\npaid\n", new String(
+                    client.downloadFile(new FilePlace("documents", 1, "scan")).content(), StandardCharsets.UTF_8));
             isTrue("the write changed nothing", !after.equals(before) && after.contains("Lamp 24.5\n"));
             equal("item 2", old + 1, client.query(quantity).rows().get(0).get(0));
             equal("item 1", 0, client.query("items | where id = 1 | select id").rows().size());
@@ -450,7 +454,10 @@ final class ServerTest {
         String change = "{\"collection\":\"products\",\"id\":\"1\",\"before\":null,\"after\":null}";
         String edited = "{\"changes\":[{\"op\":\"update\",\"collection\":\"items\",\"id\":2,\"record\":{"
                 + "\"quantity\":4},\"expected\":{\"quantity\":\"3\"}}]}";
-        Map<String, String> answers = Map.of(
+        String country = "{\"changes\":[{\"op\":\"add_fields\",\"collection\":\"products\",\"fields\":["
+                + "{\"name\":\"country\",\"type\":\"string\"}],\"fill\":{\"country\":\"DE\"}}]";
+        String hash = Values.hashOf("24.50 EUR\n".getBytes(StandardCharsets.UTF_8));
+        Map<String, String> answers = new HashMap<>(Map.of(
                 "POST /v1/query {\"query\":\"items | where id = $id | select id, quantity\",\"params\":{\"id\":2}}",
                 json("{\"columns\":[\"id\",\"quantity\"],\"types\":[\"int\",\"int\"],\"rows\":[[\"2\",\"3\"]],"
                         + "\"stats\":{\"rows\":1,\"truncated\":false}}"),
@@ -466,17 +473,27 @@ final class ServerTest {
                 "POST /v1/write " + sorted(documents), json(FakeServer.SAVED),
                 "GET /v1/file?collection=documents&id=1&field=scan ",
                 FakeServer.answer(200, "application/octet-stream",
-                        "Content-Disposition: attachment; filename*=UTF-8''a.txt\r\n", "24.50 EUR\n"));
+                        "Content-Disposition: attachment; filename*=UTF-8''a.txt\r\nLobster-File-Sha256: " + hash
+                                + "\r\n", "24.50 EUR\n")));
+        answers.put("POST /v1/write " + sorted(country + ",\"dry_run\":true}"),
+                json("{\"committed\":false,\"dry_run\":true,\"more\":0,\"records\":[],\"added_fields\":[{"
+                        + "\"collection\":\"products\",\"field\":\"country\",\"filled\":2,"
+                        + "\"visible_to_roles\":[\"sales\"]}]}"));
+        answers.put("POST /v1/write " + sorted(country + "}"), json("{\"committed\":true,\"inserted_ids\":[]}"));
+        answers.put("PUT /v1/file?collection=documents&id=1&field=scan&expected=sha256 24.50 EUR\npaid\n",
+                json("{\"committed\":true,\"change\":4}"));
         FakeServer.Handler handler = (request, out) -> {
             boolean isWrite = request.target().equals("/v1/write");
             String got = request.method() + " " + request.target() + " "
                     + (isWrite ? sorted(request.text()) : request.text());
             String answer = answers.get(got);
-            boolean isGood = answer != null && request.header("authorization").equals("Bearer " + TOKEN);
+            boolean isGood = answer != null && request.header("authorization").equals("Bearer " + TOKEN)
+                    && request.header("lobster-file-expected").equals(request.method().equals("PUT") ? hash : "");
             return FakeServer.write(out, isGood ? answer : FakeServer.answer(400, "text/plain", "", ""));
         };
         try (FakeServer fake = new FakeServer(handler)) {
-            equal("output", "3\n1\nPen 24.5\nLamp 24.5\n", runExamples(fake.address(), TOKEN));
+            equal("output", "3\n1\nPen 24.5\nLamp 24.5\ncountry 2 Optional[[sales]]\n",
+                    runExamples(fake.address(), TOKEN));
         }
     }
 
@@ -495,7 +512,8 @@ final class ServerTest {
         Path folder = Files.createTempDirectory("examples");
         List<String> command = new ArrayList<>(List.of(Tests.program("javac"), "-proc:none", "-cp",
                 System.getProperty("java.class.path"), "-d", folder.toString()));
-        List<String> names = List.of("WriteExample", "QueryExample", "EditExample", "FilesExample");
+        List<String> names = List.of("WriteExample", "QueryExample", "EditExample", "FilesExample", "AddFieldsExample",
+                "ReplaceFileExample");
         for (String name : names) {
             Path file = folder.resolve(name + ".java");
             String source = Files.readString(Path.of("src/example/java", name + ".java"));

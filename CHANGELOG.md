@@ -26,3 +26,13 @@ The first version of the client, for LobsterDB 0.2.0 or later and version 1 of i
 - `edit` changes a record without a lost change when several clients write. `Change.expecting` gives a write the old
   values, and `LobsterException.RecordChanged` tells that they are different now. An `expected`
   without a value is an error, also in a `Change.operation`.
+- `Change.addFields`: new fields for a collection that has records. A dry run tells which roles of the database would get
+  them. Without the decision of a person in `rolesCanUse`, the error is `LobsterException.RolesCanUse`.
+  `addedFields` and `secondLinks` of a write and a dry run are empty when the answer does not have the new fields.
+- `uploadFile` with an `ExpectedFile` replaces only the file that the program read.
+- `sha256` of a file in a result and in a download. A download with another content is an error with the code
+  `file_hash_mismatch`.
+- `info`: the version of the server and the changes of the schema that it can do.
+- `other` of a write and a dry run has the members of the answer that this version does not read.
+- After a write, a code that this version does not know gives `UnknownOutcome` with every status.
+- A dry run without a readable answer is `UnknownOutcome`.

@@ -9,6 +9,7 @@ import io.github.alexandertyagunov.lobsterdb.Cases.Num;
 import io.github.alexandertyagunov.lobsterdb.ServerTest.RealServer;
 import io.github.alexandertyagunov.lobsterdb.Tests.Test;
 import io.github.alexandertyagunov.lobsterdb.Types.Change;
+import io.github.alexandertyagunov.lobsterdb.Types.ExpectedFile;
 import io.github.alexandertyagunov.lobsterdb.Types.FilePlace;
 import io.github.alexandertyagunov.lobsterdb.Types.HistoryRequest;
 import io.github.alexandertyagunov.lobsterdb.Types.NewFile;
@@ -144,7 +145,8 @@ final class ConformanceTest {
                         second.send(json, one);
                     } else {
                         byClient++;
-                        wrong.addAll(asked.problems(want, hasWrongId(one) || hasEmptyExpected(one)));
+                        wrong.addAll(asked.problems(want,
+                                hasWrongId(one) || hasEmptyExpected(one) || hasWrongFillOrHash(one)));
                     }
                     isTrue("two cases have the name " + one.get("name"),
                             earlier.put((String) one.get("name"), same) == null);
@@ -186,6 +188,8 @@ final class ConformanceTest {
         private static Class<?> kind(int status, String code) {
             if (code.equals("record_changed")) {
                 return LobsterException.RecordChanged.class;
+            } else if (code.equals("roles_can_use")) {
+                return LobsterException.RolesCanUse.class;
             }
             return switch (status) {
                 case 401, 403 -> LobsterException.Auth.class;
@@ -219,6 +223,19 @@ final class ConformanceTest {
         }
         return Cases.list(body.get("changes")).stream().map(Cases::object).anyMatch(
                 change -> change.containsKey("expected") && Cases.object(change.get("expected")).isEmpty());
+    }
+
+    /** Tells if a write has a fill without a value or with a null, or if an upload has a hash of another form. */
+    private static boolean hasWrongFillOrHash(Map<String, Object> one) {
+        for (Object header : Cases.list(one.get("headers"))) {
+            if (Cases.list(header).get(0).equals("Lobster-File-Expected")
+                    && !Values.isHash((String) Cases.list(header).get(1))) {
+                return true;
+            }
+        }
+        return one.get("json") instanceof Map<?, ?> body && Cases.list(body.get("changes")).stream()
+                .map(change -> Cases.object(plain(change)))
+                .anyMatch(change -> change.containsKey("fill") && Values.isWrongFill(change.get("fill")));
     }
 
     private static boolean isRecordId(String text) {
@@ -281,6 +298,11 @@ final class ConformanceTest {
                     Long.parseLong((String) body.getOrDefault("id", "0")), 0, 0,
                     ((Long) body.getOrDefault("limit", 0L)).intValue());
             return () -> client.history(part).changes().size();
+        } else if (call.equals("GET /v1/info")) {
+            return () -> {
+                client.info();
+                return 0;
+            };
         } else if (call.equals("POST /v1/backup")) {
             return () -> client.backup().file().length();
         } else if (call.equals("GET /healthz")) {
@@ -300,7 +322,9 @@ final class ConformanceTest {
                 return null;
             }
         }
-        if (!query.keySet().equals(Set.of("collection", "id", "field")) || !isRecordId(query.get("id"))) {
+        String expected = query.remove("expected");
+        if (!query.keySet().equals(Set.of("collection", "id", "field")) || !isRecordId(query.get("id"))
+                || expected != null && call.startsWith("GET ")) {
             return null;
         }
         FilePlace place = new FilePlace(query.get("collection"), Long.parseLong(query.get("id")), query.get("field"));
@@ -318,7 +342,15 @@ final class ConformanceTest {
         }
         NewFile file = new NewFile(name, headers.getOrDefault("Content-Type", ""),
                 ((String) Cases.list(one.get("parts")).get(0)).getBytes(StandardCharsets.UTF_8));
-        return () -> client.uploadFile(place, file) > 0 ? 1 : 0;
+        String hash = headers.get("Lobster-File-Expected");
+        if (expected == null && hash == null) {
+            return () -> client.uploadFile(place, file) > 0 ? 1 : 0;
+        } else if ("null".equals(expected) && hash == null) {
+            return () -> client.uploadFile(place, file, ExpectedFile.noFile()) > 0 ? 1 : 0;
+        } else if ("sha256".equals(expected) && hash != null) {
+            return () -> client.uploadFile(place, file, ExpectedFile.hash(hash)) > 0 ? 1 : 0;
+        }
+        return null;
     }
 
     private static String decoded(String text) {
@@ -342,6 +374,27 @@ final class ConformanceTest {
             return plain;
         }
         return value;
+    }
+
+    /**
+     * Compares the codes after which a write saved nothing with x-known-codes in openapi.yaml. After "internal", the
+     * server does not know what it saved.
+     */
+    @Test
+    static void knownCodesOfTheContract() throws Exception {
+        List<String> lines = Files.readAllLines(FOLDER.resolve("openapi.yaml"));
+        int start = lines.stream().map(String::strip).toList().indexOf("x-known-codes:");
+        isTrue("openapi.yaml has x-known-codes", start >= 0);
+        Set<String> codes = new TreeSet<>();
+        for (String line : lines.subList(start + 1, lines.size())) {
+            if (!line.matches(" +\"[0-9]{3}\": \\[.*]")) {
+                break;
+            }
+            codes.addAll(List.of(line.substring(line.indexOf('[') + 1, line.length() - 1).split(", ")));
+        }
+        Set<String> want = new TreeSet<>(Transport.KNOWN_CODES);
+        isTrue("internal is not one of the client", want.add("internal"));
+        equal("codes", want, codes);
     }
 
     /**
@@ -372,14 +425,17 @@ final class ConformanceTest {
         };
         FilePlace place = new FilePlace("a", 1, "b");
         List<Change> changes = List.of(Change.delete("a", 1));
-        Map<String, Tests.Call> calls = Map.of("describe", Client::describe, "query", client -> client.query("a"),
+        Map<String, Tests.Call> calls = new HashMap<>(Map.of("describe", Client::describe,
+                "query", client -> client.query("a"),
                 "write", client -> client.write(changes), "dry run", client -> client.dryRun(changes),
                 "history", client -> client.history(HistoryRequest.latest(1)),
                 "upload", client -> client.uploadFile(place, new NewFile("a", "", new byte[1])),
                 "download", client -> client.downloadFile(place), "backup", Client::backup,
-                "health", Client::health, "ready", Client::ready);
+                "health", Client::health, "ready", Client::ready));
+        calls.put("info", Client::info);
         Set<String> repeated = new TreeSet<>();
-        try (FakeServer fake = new FakeServer(handler); Client client = new Client(fake.address(), TOKEN)) {
+        try (FakeServer fake = FakeServer.withInfo(handler);
+                Client client = Client.builder(fake.address(), TOKEN).writeKeys(false).build()) {
             for (Map.Entry<String, Tests.Call> call : calls.entrySet()) {
                 sent.clear();
                 boolean isBusy = false;
@@ -396,6 +452,6 @@ final class ConformanceTest {
                 }
             }
         }
-        equal("repeated", Set.of("describe", "download", "health", "history", "query"), repeated);
+        equal("repeated", Set.of("describe", "download", "health", "history", "info", "query"), repeated);
     }
 }

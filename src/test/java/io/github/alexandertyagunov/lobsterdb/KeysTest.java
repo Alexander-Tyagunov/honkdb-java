@@ -211,8 +211,10 @@ final class KeysTest {
                 Map.entry("error 403 not_allowed", LobsterException.Auth.class),
                 Map.entry("error 429 busy", LobsterException.Busy.class),
                 Map.entry("error 503 busy", LobsterException.Busy.class),
-                Map.entry("error 507 full", LobsterException.Server.class),
+                Map.entry("error 507 disk_full", LobsterException.Server.class),
                 Map.entry("error 500 internal", UnknownOutcome.class), Map.entry("error 502 -", UnknownOutcome.class),
+                Map.entry("error 409 some_later_code", UnknownOutcome.class),
+                Map.entry("error 503 some_later_code", UnknownOutcome.class),
                 Map.entry("error 307 other", UnknownOutcome.class), Map.entry("extra", UnknownOutcome.class));
         for (var row : kinds.entrySet()) {
             String step = row.getKey();
@@ -227,6 +229,26 @@ final class KeysTest {
             try (KeyServer server = new KeyServer(WITH_KEYS, "lost", step); Client client = server.client()) {
                 isOpen("lost, " + step, () -> client.write(INSERT));
                 server.want("lost, " + step, 2, 2, 1);
+            }
+        }
+    }
+
+    /** Another form of a member that is not about keys does not stop a write. Only info refuses it. */
+    @Test
+    static void otherMembersOfTheInfo() throws Exception {
+        for (String members : List.of("\"schema_changes\":null", "\"schema_changes\":\"add_fields\"",
+                "\"schema_changes\":[1,\"\"]", "\"schema_changes\":{\"a\":[]}", "\"version\":7", "\"version\":null",
+                "\"version\":\"\"", "\"version\":{\"a\":1}", "\"name\":[1]", "\"new\":{\"seconds\":0}")) {
+            for (boolean hasKeys : new boolean[] {true, false}) {
+                String info = "{" + members + ",\"idempotency\":"
+                        + (hasKeys ? "{\"seconds\":3600,\"new\":[1]}" : "null") + "}";
+                try (KeyServer server = new KeyServer(info); Client client = server.client()) {
+                    client.write(INSERT);
+                    client.write(INSERT);
+                    equal(info + ": a write has a key", hasKeys, !server.writes.get(0).key.isEmpty());
+                    server.want(info, 1, 2, 2);
+                    fails(LobsterException.Protocol.class, info, client::info);
+                }
             }
         }
     }

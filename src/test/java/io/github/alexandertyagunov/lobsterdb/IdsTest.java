@@ -180,9 +180,9 @@ final class IdsTest {
                     + "\"id\":\"1\",\"before\":null,\"after\":{\"l\":" + link + "}}]}")
                     .getBytes(StandardCharsets.UTF_8);
             if (link.equals("\"5\"") || link.equals("null")) {
-                Answers.dryRun(body, "");
+                Answers.dryRun(body, false, "");
             } else {
-                isWrong("a record with the link " + link, () -> Answers.dryRun(body, ""));
+                isWrong("a record with the link " + link, () -> Answers.dryRun(body, false, ""));
             }
         }
     }
@@ -275,7 +275,7 @@ final class IdsTest {
                         + "\"id\":\"1\",\"before\":null,\"after\":{\"j\":" + value + ",\"new\":" + value + "}}]}")
                         .getBytes(StandardCharsets.UTF_8);
                 equal("record", Map.of("j", new Json(value), "new", new Json(value)),
-                        Answers.dryRun(dry, "").records().get(0).after().record());
+                        Answers.dryRun(dry, false, "").records().get(0).after().record());
                 equal("sent", value, new String(Values.write(new Json(value)), StandardCharsets.UTF_8));
             }
             // A program can calculate with each number that the client gives it.
@@ -327,11 +327,14 @@ final class IdsTest {
         }
     }
 
-    /** Imports a value with more levels than a request can have. */
+    /**
+     * Imports a value with more levels than one in a request can have, because the levels of the request count there.
+     * sdk12_LevelsOfAnAnswer has the deeper values of records from an earlier version.
+     */
     @Test
     static void server_LevelsOfJson() throws Exception {
-        // The import refuses a file with more levels.
-        String value = "[".repeat(125) + "1" + "]".repeat(125);
+        // The import refuses a value with more levels.
+        String value = "[".repeat(64) + "1" + "]".repeat(64);
         Path file = Files.createTempFile("deep", ".json");
         Files.writeString(file, "[{\"n\":1,\"more\":" + value + "},{\"n\":2,\"more\":{\"a\":1}}]");
         try (RealServer server = new RealServer(false, List.of("import", file.toString(), "--into", "things"));

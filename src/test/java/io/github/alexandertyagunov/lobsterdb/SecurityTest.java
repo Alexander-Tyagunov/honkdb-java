@@ -16,6 +16,7 @@ import static io.github.alexandertyagunov.lobsterdb.Tests.noMarks;
 import io.github.alexandertyagunov.lobsterdb.Tests.Test;
 import io.github.alexandertyagunov.lobsterdb.Types.Appointment;
 import io.github.alexandertyagunov.lobsterdb.Types.Backup;
+import io.github.alexandertyagunov.lobsterdb.Types.Change;
 import io.github.alexandertyagunov.lobsterdb.Types.Defaults;
 import io.github.alexandertyagunov.lobsterdb.Types.DryRunResult;
 import io.github.alexandertyagunov.lobsterdb.Types.FileInfo;
@@ -48,6 +49,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
@@ -181,9 +183,7 @@ final class SecurityTest {
                 LobsterException copy = (LobsterException) in.readObject();
                 equal("a copy", List.of("some_code", "", "", -1),
                         List.of(copy.code(), copy.serverMessage(), copy.serverHint(), copy.start()));
-                Class<? extends LobsterException> onWrite =
-                        row.getKey() == 500 ? LobsterException.UnknownOutcome.class : row.getValue();
-                fails(onWrite, "write", () -> client.write(INSERT));
+                noMarks("a write", fails(LobsterException.UnknownOutcome.class, "write", () -> client.write(INSERT)));
             }
         }
         noMarks("transport", new Transport(Address.parse("http://127.0.0.1"), TOKEN, 1, 1, null));
@@ -205,9 +205,15 @@ final class SecurityTest {
         return List.of(json, state, change, defaults, entry, stats, INSERT.get(0), Param.choice(VALUE),
                 Param.link(VALUE, 1), new Query(VALUE, record, 0, VALUE), new Appointment(LocalDateTime.MIN, VALUE),
                 new Result(List.of(VALUE), List.of(VALUE), List.of(List.of(VALUE)), stats, ID),
-                new WriteResult(List.of(OptionalLong.of(1)), 1, List.of(defaults), false, json, true, ID),
-                new DryRunResult(List.of(change), 0, json, ID), new History(List.of(entry), List.of(change), 0, ID),
-                new NewFile(VALUE, VALUE, bytes), new StoredFile(VALUE, bytes, ID), new FileInfo(VALUE, VALUE, 1),
+                new WriteResult(List.of(OptionalLong.of(1)), 1, List.of(defaults), false, json,
+                        Optional.of(List.of()), Optional.of(List.of()), Map.of("new", json), true, ID),
+                new DryRunResult(List.of(change), 0, json, Optional.of(List.of()), Optional.of(List.of()),
+                        Map.of("new", json), ID),
+                new History(List.of(entry), List.of(change), 0, ID), new NewFile(VALUE, VALUE, bytes),
+                // No object shows a hash, which is as private as the file.
+                new StoredFile(VALUE, bytes, Optional.of(VALUE), ID),
+                new FileInfo(VALUE, VALUE, 1, Optional.of(VALUE)),
+                Change.addFields(VALUE, List.of(record)).filling(record).rolesCanUse(true),
                 new Backup(VALUE, 1, ID),
                 new RecordView(Map.of(VALUE, new RecordView.Value("string", VALUE))),
                 new RecordView.Value("string", VALUE));
@@ -230,7 +236,7 @@ final class SecurityTest {
     static void sdk03_sdk10_PublicMethods() throws Exception {
         TreeSet<String> got = new TreeSet<>();
         for (Class<?> type : List.of(Client.class, Client.Builder.class, LobsterException.class, Types.class,
-                Types.Param.class, Types.Change.class, RecordView.class)) {
+                Types.Param.class, Types.Change.class, Types.ExpectedFile.class, RecordView.class)) {
             for (Method method : type.getDeclaredMethods()) {
                 if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()) {
                     got.add(type.getSimpleName() + "." + method.getName());
@@ -240,10 +246,12 @@ final class SecurityTest {
         equal("methods", new TreeSet<>(List.of("""
                 Builder.build Builder.connectTimeout Builder.reuseConnections Builder.rootCertificates
                 Builder.timeout Builder.toString Builder.writeKeys
-                Change.delete Change.expecting Change.insert Change.operation Change.toString Change.undo Change.update
+                Change.addFields Change.delete Change.expecting Change.filling Change.insert Change.operation
+                Change.rolesCanUse Change.toString Change.undo Change.update
                 Client.backup Client.builder Client.close Client.describe Client.downloadFile Client.dryRun
-                Client.edit Client.health Client.history Client.query Client.ready Client.toString
+                Client.edit Client.health Client.history Client.info Client.query Client.ready Client.toString
                 Client.uploadFile Client.write
+                ExpectedFile.hash ExpectedFile.noFile ExpectedFile.toString
                 LobsterException.code LobsterException.end LobsterException.operation LobsterException.position
                 LobsterException.requestId LobsterException.serverHint LobsterException.serverMessage
                 LobsterException.start LobsterException.status
@@ -348,6 +356,8 @@ final class SecurityTest {
                 docs/guide.md held-tests.txt src/test/java/Cases.java src/test/java/ConformanceTest.java
                 scripts/check.sh src/example/java/EditExample.java src/example/java/FilesExample.java
                 src/example/java/QueryExample.java src/example/java/WriteExample.java
+                src/example/java/AddFieldsExample.java src/example/java/ReplaceFileExample.java
+                src/test/java/FileHashTest.java src/test/java/SchemaTest.java
                 src/main/java/Address.java src/main/java/Answers.java
                 src/main/java/Client.java src/main/java/Connections.java src/main/java/Edit.java
                 src/main/java/JsonReader.java src/main/java/Pending.java src/main/java/RecordView.java
@@ -372,12 +382,13 @@ final class SecurityTest {
     @Test
     static void guideQuotesTheExamples() throws Exception {
         StringBuilder examples = new StringBuilder();
-        for (String name : List.of("QueryExample", "EditExample", "WriteExample", "FilesExample")) {
+        for (String name : List.of("QueryExample", "EditExample", "WriteExample", "FilesExample", "AddFieldsExample",
+                "ReplaceFileExample")) {
             examples.append(Files.readString(Path.of("src/example/java", name + ".java")));
         }
         String[] blocks = (Files.readString(Path.of("docs/guide.md")) + Files.readString(Path.of("README.md")))
                 .split("```java\n");
-        equal("examples in the guide and the README", 5, blocks.length - 1);
+        equal("examples in the guide and the README", 7, blocks.length - 1);
         for (int i = 1; i < blocks.length; i++) {
             String block = blocks[i].substring(0, blocks[i].indexOf("```"));
             String body = block.indent(8).replaceAll("(?m)^ +$", "");

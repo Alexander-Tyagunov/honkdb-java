@@ -9,6 +9,9 @@ import java.util.StringJoiner;
  * value, a token, an address or a text of the server. There is no cause, because the text of an exception of
  * the Java library can have a part of an answer or of a certificate.
  *
+ * <p>"Nothing was saved" is not certain after a write with a {@link #code()} that this version of the client does not
+ * know. The message then says: look at what is saved.
+ *
  * <p>The names can change until the first release.
  */
 public abstract sealed class LobsterException extends RuntimeException {
@@ -83,9 +86,10 @@ public abstract sealed class LobsterException extends RuntimeException {
 
     /**
      * The reason for programs, such as "not_unique". It is empty when the answer does not come from the API. The
-     * server can have codes that are not in its documentation yet. Three codes come only from the client:
+     * server can have codes that are not in its documentation yet. Four codes come only from the client:
      * "repeated_name" for an answer with an object that has a name twice, "answer_too_large" for an answer over a
-     * limit of this client, and "request_check_failed" for an answer that has no proof that it is for this request.
+     * limit of this client, "request_check_failed" for an answer that has no proof that it is for this request, and
+     * "file_hash_mismatch" for a file whose content does not have the hash that the server sent.
      * {@link Client#edit} also makes "record_not_found" itself, with
      * the status 0, when its query finds no record.
      */
@@ -214,6 +218,12 @@ public abstract sealed class LobsterException extends RuntimeException {
                         + "sends the header " + Transport.CHECK + " back, as LobsterDB 0.2.0 and later versions do");
     }
 
+    /** The content of a download is not that of the file, or the server told the hash of another one. */
+    static Protocol wrongFile() {
+        return new Protocol(new Facts("download", 0, "file_hash_mismatch", "", ServerText.NONE),
+                "the content of the file does not have the hash that the server sent");
+    }
+
     static Protocol notLobster(String operation) {
         return new Protocol(Facts.of(operation), "the answer is not one of a LobsterDB server");
     }
@@ -255,7 +265,7 @@ public abstract sealed class LobsterException extends RuntimeException {
     }
 
     /** The client or the server refused the input. Nothing was saved. */
-    public static final class Request extends LobsterException {
+    public static sealed class Request extends LobsterException {
         private static final long serialVersionUID = 1;
 
         Request(Facts facts, String reason) {
@@ -264,8 +274,20 @@ public abstract sealed class LobsterException extends RuntimeException {
     }
 
     /**
-     * A record no longer has the values that the write expects. Nothing was saved. Read the record again before you
-     * decide what to write.
+     * Roles of the database would see or write a new field. Nothing was saved. A person decides if they can, see
+     * {@link Types.Change#rolesCanUse}.
+     */
+    public static final class RolesCanUse extends Request {
+        private static final long serialVersionUID = 1;
+
+        RolesCanUse(Facts facts) {
+            super(facts, "roles of the database would see or write the new field. A person decides if they can");
+        }
+    }
+
+    /**
+     * A record no longer has the values or the file that the write expects. Nothing was saved. Read the record again
+     * before you decide what to write.
      */
     public static final class RecordChanged extends LobsterException {
         private static final long serialVersionUID = 1;

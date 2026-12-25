@@ -15,6 +15,8 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -29,6 +31,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -42,6 +45,7 @@ final class Values {
     private static final HexFormat HEX = HexFormat.of().withUpperCase();
     private static final Pattern DOWNLOAD =
             Pattern.compile("attachment; filename\\*=UTF-8''((?:[A-Za-z0-9._-]|%[0-9A-F]{2}){1,765})");
+    private static final Pattern HASH = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern DECIMAL = Pattern.compile("-?[0-9]{1,29}(\\.[0-9]{1,9})?");
 
     private Values() {}
@@ -140,6 +144,53 @@ final class Values {
             return text.equals("null") || text.equals("{}");
         }
         return value == null || value instanceof Map<?, ?> map && map.isEmpty();
+    }
+
+    /** True for a fill of new fields without a value, and for one with a null. */
+    static boolean isWrongFill(Object fill) {
+        if (isEmpty(fill)) {
+            return true;
+        } else if (fill instanceof Map<?, ?> map) {
+            return map.values().stream().anyMatch(Values::isNull);
+        }
+        byte[] bytes = fill instanceof Json json ? utf8(json.text()) : null;
+        if (bytes == null) {
+            return false;
+        }
+        boolean[] hasNull = {false};
+        try {
+            JsonReader.read(bytes, JsonReader.MAX_REQUEST_DEPTH, in -> {
+                in.object(name -> {
+                    if (in.isNull()) {
+                        hasNull[0] = true;
+                    } else {
+                        in.skip();
+                    }
+                });
+                return null;
+            });
+        } catch (Wrong e) {
+            // The writer refuses a wrong text, and the server a fill that is not an object.
+        }
+        return hasNull[0];
+    }
+
+    private static boolean isNull(Object value) {
+        return value == null || value instanceof Json json && json.text().strip().equals("null");
+    }
+
+    /** Accepts only the form of the server for a SHA-256. */
+    static boolean isHash(String text) {
+        return HASH.matcher(text).matches();
+    }
+
+    static String hashOf(byte[] content) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
+        } catch (NoSuchAlgorithmException e) {
+            // Each Java platform has it.
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Tells if a value is the number of a record or a change. A caller can give each value to an operation. */
@@ -395,19 +446,20 @@ final class Values {
     }
 
     private static FileInfo file(JsonReader in) {
-        String[] texts = {"", ""};
+        String[] texts = {"", "", null};
         long[] size = {-1};
         in.members(Answers.NAMES, name -> {
             switch (name) {
                 case "name" -> texts[0] = in.string();
                 case "type" -> texts[1] = in.string();
                 case "size" -> size[0] = in.count();
+                case "sha256" -> texts[2] = in.string();
                 default -> in.skip();
             }
         });
-        if (texts[0].isEmpty() || size[0] < 0) {
+        if (texts[0].isEmpty() || size[0] < 0 || texts[2] != null && !isHash(texts[2])) {
             throw new Wrong();
         }
-        return new FileInfo(texts[0], texts[1], size[0]);
+        return new FileInfo(texts[0], texts[1], size[0], Optional.ofNullable(texts[2]));
     }
 }

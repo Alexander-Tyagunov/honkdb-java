@@ -80,6 +80,8 @@ final class EditTest {
                 case "changed and cut" -> !write(out, answer(409, "application/json", "", CHANGED + " ".repeat(99))
                         .stripTrailing());
                 case "failed" -> write(out, answer(500, "application/json", "", "{\"error\":{\"code\":\"internal\"}}"));
+                case "later code" -> write(out,
+                        answer(409, "application/json", "", "{\"error\":{\"code\":\"some_later_code\"}}"));
                 default -> false;
             };
         }
@@ -188,8 +190,8 @@ final class EditTest {
     /** Without a clear answer to a write, the function never runs again, also when a later one would be clear. */
     @Test
     static void sdk13_UnclearAnswers() throws Exception {
-        for (String step : List.of("lost", "failed", "changed without a version", "changed with a wrong check",
-                "changed and cut")) {
+        for (String step : List.of("lost", "failed", "later code", "changed without a version",
+                "changed with a wrong check", "changed and cut")) {
             for (int before : new int[] {0, 1, 4}) {
                 List<String> answers = new ArrayList<>(Collections.nCopies(before, "changed"));
                 answers.addAll(List.of(step, "changed", "saved"));

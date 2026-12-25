@@ -37,6 +37,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -71,14 +72,20 @@ final class ContractTest {
                 new Outcome(408, Marks.BOTH, "request_timeout", timeout, timeout),
                 new Outcome(409, Marks.BOTH, "not_unique", request, request),
                 new Outcome(409, Marks.BOTH, "key_reused", request, request),
-                new Outcome(409, Marks.BOTH, "a_new_code", request, request),
+                new Outcome(400, Marks.BOTH, "some_later_code", unknown, request),
+                new Outcome(403, Marks.BOTH, "some_later_code", unknown, auth),
+                new Outcome(408, Marks.BOTH, "some_later_code", unknown, timeout),
+                new Outcome(409, Marks.BOTH, "some_later_code", unknown, request),
+                new Outcome(429, Marks.BOTH, "some_later_code", unknown, busy),
+                new Outcome(503, Marks.BOTH, "some_later_code", unknown, busy),
+                new Outcome(507, Marks.BOTH, "some_later_code", unknown, server),
                 new Outcome(413, Marks.BOTH, "request_too_large", request, request),
                 new Outcome(421, Marks.BOTH, "wrong_host", request, request),
                 new Outcome(422, Marks.BOTH, "query_timeout", request, request),
                 new Outcome(422, Marks.BOTH, "write_too_large", request, request),
                 new Outcome(429, Marks.BOTH, "rate_limited", busy, busy),
                 new Outcome(500, Marks.BOTH, "internal", unknown, server),
-                new Outcome(502, Marks.BOTH, "a_new_code", unknown, server),
+                new Outcome(502, Marks.BOTH, "some_later_code", unknown, server),
                 new Outcome(503, Marks.BOTH, "busy", busy, busy),
                 new Outcome(507, Marks.BOTH, "disk_full", server, server),
                 new Outcome(200, Marks.CODE, "busy", unknown, protocol),
@@ -230,7 +237,7 @@ final class ContractTest {
                     + ",\"collection\":\"orders\",\"id\":\"9\"}],\"defaults_complete\":false," + TYPES + "}");
             equal("write",
                     new WriteResult(List.of(OptionalLong.of(9)), 41, List.of(new Defaults("orders", 9, want)), true,
-                            null, false, ID),
+                            null, Optional.of(List.of()), Optional.of(List.of()), Map.of(), false, ID),
                     client.write(INSERT));
 
             List<RecordChange> changes = List.of(
@@ -240,7 +247,10 @@ final class ContractTest {
             String records = "[{\"collection\":\"orders\",\"id\":\"9\",\"before\":null,\"after\":" + record + "},"
                     + "{\"before\":\"purged\",\"after\":{\"total\":null},\"collection\":\"orders\",\"id\":\"8\"}]";
             answer.set("{\"committed\":false,\"dry_run\":true,\"more\":2,\"records\":" + records + "," + TYPES + "}");
-            equal("dry run", new DryRunResult(changes, 2, null, ID), client.dryRun(INSERT));
+            equal("dry run",
+                    new DryRunResult(
+                            changes, 2, null, Optional.of(List.of()), Optional.of(List.of()), Map.of(), ID),
+                    client.dryRun(INSERT));
 
             String entry = "\"change\":41,\"at\":\"2026-12-24T04:33:42.5Z\",\"by\":\"web\","
                     + "\"reason\":\"r\",\"records\":1";

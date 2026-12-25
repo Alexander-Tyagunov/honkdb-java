@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalLong;
 
 /**
@@ -194,6 +195,10 @@ public final class Types {
      * Instant and an Appointment keep their microseconds.
      */
     public static final class Change {
+        static final String ADD_FIELDS = "add_fields";
+        static final String WRONG_FILL = "the values of filling need at least one field, and no null. Without values, "
+                + "leave it out";
+
         final String operation;
         final Map<String, ?> members;
 
@@ -221,7 +226,8 @@ public final class Types {
          * Returns this update or delete with the values that the program read before. When one of them is different
          * now, the server saves nothing of the write, and the error is {@link LobsterException.RecordChanged}.
          *
-         * @param values at least one field, and no file, json or computed one. null is for a field without a value
+         * @param values at least one field, and no json or computed one. null is for a field without a value. For a
+         *     field of the type file, the value is the hash of the file, see {@link FileInfo#sha256}
          */
         public Change expecting(Map<String, ?> values) {
             if (!operation.equals("update") && !operation.equals("delete")) {
@@ -232,6 +238,49 @@ public final class Types {
             }
             Map<String, Object> all = new LinkedHashMap<>(members);
             all.put("expected", copy(values));
+            return new Change(operation, all);
+        }
+
+        /**
+         * Adds fields to a collection that exists. Call {@link Client#dryRun} with the change first: {@link AddedField}
+         * tells which roles of the database would get the fields.
+         *
+         * @param fields each one has the members of a field in "create_collection", such as name, type and required
+         */
+        public static Change addFields(String collection, List<? extends Map<String, ?>> fields) {
+            List<Map<String, Object>> all = new ArrayList<>(fields.size());
+            fields.forEach(field -> all.add(copy(field)));
+            return new Change(ADD_FIELDS, Map.of("collection", collection, "fields", all));
+        }
+
+        /**
+         * Returns this {@link #addFields} with values of new fields for all records that are there. Without it, they
+         * have null.
+         *
+         * @param values at least one field, and no null. A field of the type json or file cannot have one
+         */
+        public Change filling(Map<String, ?> values) {
+            if (Values.isWrongFill(values)) {
+                throw LobsterException.refuse(WRONG_FILL);
+            }
+            return withForFields("fill", copy(values));
+        }
+
+        /**
+         * Returns this {@link #addFields} with the decision of a person. true means: each role of the database that can
+         * use the collection can use its new fields too. Without true, the error is
+         * {@link LobsterException.RolesCanUse} when there is such a role. The client never sets this itself.
+         */
+        public Change rolesCanUse(boolean canUse) {
+            return withForFields("roles_can_use", canUse);
+        }
+
+        private Change withForFields(String member, Object value) {
+            if (!operation.equals(ADD_FIELDS)) {
+                throw LobsterException.refuse("only addFields can have filling or rolesCanUse");
+            }
+            Map<String, Object> all = new LinkedHashMap<>(members);
+            all.put(member, value);
             return new Change(operation, all);
         }
 
@@ -276,6 +325,10 @@ public final class Types {
      * @param defaults the values that the server added to new records
      * @param areDefaultsCut true when some defaults are missing here, because there are too many
      * @param triggers the triggers that ran, or null
+     * @param addedFields the fields that {@link Change#addFields} added. Empty means that the answer does not have
+     *     them, such as a repeated one. The fields are saved then too
+     * @param secondLinks warnings about links. It is empty when addedFields is
+     * @param other the members of the answer that this version does not read, by name
      * @param replayed true when an earlier try of this call saved the changes, and its answer was lost. Then defaults
      *     is empty and triggers is null, also when the server added values or ran triggers. See
      *     {@link Client.Builder#writeKeys}
@@ -283,6 +336,7 @@ public final class Types {
      */
     public record WriteResult(
             List<OptionalLong> insertedIds, long change, List<Defaults> defaults, boolean areDefaultsCut, Json triggers,
+            Optional<List<AddedField>> addedFields, Optional<List<SecondLink>> secondLinks, Map<String, Json> other,
             boolean replayed, String requestId) {
         @Override
         public String toString() {
@@ -303,12 +357,81 @@ public final class Types {
      *
      * @param more the number of records that are not in the list
      * @param triggers the triggers that ran, or null
+     * @param addedFields the fields that {@link Change#addFields} would add. Empty means that the answer does not have
+     *     them. It does not mean that no role of the database would see them
+     * @param secondLinks warnings about links. It is empty when addedFields is
+     * @param other the members of the answer that this version does not read, by name
      * @param requestId finds the call in the log of the server
      */
-    public record DryRunResult(List<RecordChange> records, long more, Json triggers, String requestId) {
+    public record DryRunResult(
+            List<RecordChange> records, long more, Json triggers, Optional<List<AddedField>> addedFields,
+            Optional<List<SecondLink>> secondLinks, Map<String, Json> other, String requestId) {
         @Override
         public String toString() {
             return "DryRunResult(" + records.size() + " records, " + more + " more)";
+        }
+    }
+
+    /**
+     * A field that a write added, or would add.
+     *
+     * @param filled the number of records that got the value of {@link Change#filling}
+     * @param visibleToRoles the roles of the database that would see the field. The server tells this only in a dry run
+     * @param writableByRoles the roles of the database that would write the field, in the same way
+     */
+    public record AddedField(
+            String collection, String field, long filled, RoleAccess visibleToRoles, RoleAccess writableByRoles) {
+        @Override
+        public String toString() {
+            return "AddedField(" + filled + " filled)";
+        }
+    }
+
+    /**
+     * Tells which roles of the database have access. A token with the role admin gets the names. Another one gets only
+     * yes or no.
+     *
+     * @param any tells if at least one role has access. Empty means that the server did not tell it. It does not mean
+     *     that no role has access
+     * @param names the names of the roles. Empty means that the server did not tell them, so look at any
+     */
+    public record RoleAccess(Optional<Boolean> any, Optional<List<String>> names) {
+        static final RoleAccess NOT_TOLD = new RoleAccess(Optional.empty(), Optional.empty());
+
+        @Override
+        public String toString() {
+            return any.isEmpty() ? "RoleAccess(not told)"
+                    : "RoleAccess(any: " + any.get() + ", names told: " + names.isPresent() + ")";
+        }
+    }
+
+    /**
+     * A warning: the collection has two links to the target now, so has() in a query must name one of them.
+     *
+     * @param use the text for a query, such as "has(orders.customer)"
+     */
+    public record SecondLink(String collection, String field, String target, String use) {
+        @Override
+        public String toString() {
+            return "SecondLink";
+        }
+    }
+
+    /**
+     * What the server tells about itself.
+     *
+     * @param version such as "0.2.0"
+     * @param schemaChanges the operations of a write that change the fields of a collection, such as "add_fields". It
+     *     is empty for a server without them. A later server can have names that this version of the client does not
+     *     know
+     * @param keyLife how long the server keeps the key of a write, see {@link Client.Builder#writeKeys}. It is 0 when
+     *     the server keeps none
+     * @param requestId finds the call in the log of the server
+     */
+    public record ServerInfo(String version, List<String> schemaChanges, Duration keyLife, String requestId) {
+        @Override
+        public String toString() {
+            return "ServerInfo(" + schemaChanges.size() + " schema changes)";
         }
     }
 
@@ -421,21 +544,59 @@ public final class Types {
         }
     }
 
+    /** What an upload replaces. When the field has another file, the server saves nothing. */
+    public static final class ExpectedFile {
+        /** Empty for a field without a file. */
+        final String sha256;
+
+        private ExpectedFile(String sha256) {
+            this.sha256 = sha256;
+        }
+
+        /**
+         * Only the file with this hash. The hash is as private as the file.
+         *
+         * @param sha256 from {@link StoredFile#sha256} or {@link FileInfo#sha256}
+         */
+        public static ExpectedFile hash(String sha256) {
+            if (sha256 == null || !Values.isHash(sha256)) {
+                throw LobsterException.refuse("an expected file needs a SHA-256 of 64 small hexadecimal digits");
+            }
+            return new ExpectedFile(sha256);
+        }
+
+        /** No file: the field must be without a value. */
+        public static ExpectedFile noFile() {
+            return new ExpectedFile("");
+        }
+
+        @Override
+        public String toString() {
+            return "ExpectedFile";
+        }
+    }
+
     /**
      * A file from the database. Its name and content come from the person who saved it, so do not make a path
      * from the name.
      *
+     * @param sha256 the hash of the content, which the client has compared. Empty means that the server did not tell
+     *     it. It is as private as the file
      * @param requestId finds the call in the log of the server
      */
-    public record StoredFile(String name, byte[] content, String requestId) {
+    public record StoredFile(String name, byte[] content, Optional<String> sha256, String requestId) {
         @Override
         public String toString() {
             return "StoredFile(" + content.length + " bytes)";
         }
     }
 
-    /** Describes a file in the result of a query. */
-    public record FileInfo(String name, String type, long size) {
+    /**
+     * Describes a file in the result of a query.
+     *
+     * @param sha256 the hash of the content. Empty means that the server did not tell it. It is as private as the file
+     */
+    public record FileInfo(String name, String type, long size, Optional<String> sha256) {
         @Override
         public String toString() {
             return "FileInfo(" + size + " bytes)";

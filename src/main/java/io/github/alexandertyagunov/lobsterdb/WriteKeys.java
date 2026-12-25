@@ -241,8 +241,8 @@ final class WriteKeys {
         Moment at = clock.get();
         long life = 0;
         try {
-            Answer answer = transport.send(Client.info(), left(end));
-            life = Client.read("info", answer.body(), () -> Answers.keyLife(answer.body()));
+            Answer answer = transport.send(Client.infoCall(), left(end));
+            life = Client.read("info", answer.body(), () -> Answers.keyLife(answer.body())).toNanos();
         } catch (LobsterException e) {
             // A token or a proxy that does not permit the question, or a server that does not know it.
             if (e.status() != 403 && e.status() != 404) {
