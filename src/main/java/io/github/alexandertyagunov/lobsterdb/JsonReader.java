@@ -238,6 +238,11 @@ final class JsonReader {
         return next() == '"';
     }
 
+    /** Tells if an array is next. */
+    boolean isArray() {
+        return next() == '[';
+    }
+
     boolean bool() {
         boolean isTrue = next() == 't';
         word(isTrue ? "true" : "false");

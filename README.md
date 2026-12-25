@@ -32,6 +32,8 @@ When a connection breaks after a write was sent, the error is `UnknownOutcome`: 
 
 ## More
 
+- [Add a field](docs/guide.md#add-a-field) to a collection that has records, with a dry run first.
+- [Replace only the file that you read](docs/guide.md#replace-only-the-file-that-you-read).
 - [Guide](docs/guide.md): queries, values, changes, writes, files, errors, connections and limits, with examples that a
   test runs.
 - [COMPATIBILITY.md](COMPATIBILITY.md): the versions in the tests, and what is not tested.

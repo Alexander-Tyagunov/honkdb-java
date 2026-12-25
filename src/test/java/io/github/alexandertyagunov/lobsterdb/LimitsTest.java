@@ -75,9 +75,17 @@ final class LimitsTest {
                         tooManyFields + ADVICE),
                 new Row("fields of a dry run", DRY + "\"records\":[]," + fields + "}", dryRun, tooManyFields + ADVICE),
                 new Row("fields of a write", SAVED + fields + "}", write, tooManyFields),
+                new Row("roles of a dry run", DRY + "\"records\":[],\"added_fields\":[{\"collection\":\"a\","
+                        + "\"field\":\"b\",\"filled\":0,\"visible_to_roles\":[" + times("\"r\"", 1_000_001) + "]}]}",
+                        dryRun, tooManyFields + ADVICE),
+                new Row("schema changes", "{\"version\":\"1\",\"schema_changes\":[" + times("\"a\"", 10_001) + "]}",
+                        Client::info, "schema changes for this client (limit 10,000)"),
+                // Nothing shows that this was a dry run, so the program must look at the data and not ask for less.
+                new Row("names in a dry run after a write", DRY + "\"new\":" + object + "}", dryRun, tooManyNames),
                 new Row("names after a write", SAVED + "\"triggers\":" + object + "}", write, tooManyNames));
         AtomicReference<String> answer = new AtomicReference<>();
-        try (FakeServer fake = new FakeServer((request, out) -> FakeServer.write(out, FakeServer.json(answer.get())));
+        FakeServer.Handler handler = (request, out) -> FakeServer.write(out, FakeServer.json(answer.get()));
+        try (FakeServer fake = FakeServer.withInfo(handler);
                 Client client = new Client(fake.address(), TOKEN)) {
             for (Row row : rows) {
                 answer.set(row.answer);

@@ -13,12 +13,14 @@ import io.github.alexandertyagunov.lobsterdb.Types.Backup;
 import io.github.alexandertyagunov.lobsterdb.Types.Change;
 import io.github.alexandertyagunov.lobsterdb.Types.DryRunResult;
 import io.github.alexandertyagunov.lobsterdb.Types.EditFunction;
+import io.github.alexandertyagunov.lobsterdb.Types.ExpectedFile;
 import io.github.alexandertyagunov.lobsterdb.Types.FilePlace;
 import io.github.alexandertyagunov.lobsterdb.Types.History;
 import io.github.alexandertyagunov.lobsterdb.Types.HistoryRequest;
 import io.github.alexandertyagunov.lobsterdb.Types.NewFile;
 import io.github.alexandertyagunov.lobsterdb.Types.Query;
 import io.github.alexandertyagunov.lobsterdb.Types.Result;
+import io.github.alexandertyagunov.lobsterdb.Types.ServerInfo;
 import io.github.alexandertyagunov.lobsterdb.Types.StoredFile;
 import io.github.alexandertyagunov.lobsterdb.Types.WriteResult;
 import io.github.alexandertyagunov.lobsterdb.WriteKeys.Moment;
@@ -27,9 +29,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -61,6 +63,8 @@ public final class Client implements AutoCloseable {
     private static final Pattern MEDIA_TYPE =
             Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?: *;[ -~]*)?");
     private static final byte[] NOTHING = {};
+    /** The calls that can ask for less when the answer is over a limit of this client. */
+    private static final Set<String> CAN_ASK_FOR_LESS = Set.of("query", "history", "dry run");
     /**
      * The levels of {@link #useStack}. In the tests, a call needs up to 82 KB of stack, for an error with all levels
      * that an answer can have, and 28 KB without one. These levels need 105 KB or more.
@@ -237,6 +241,17 @@ public final class Client implements AutoCloseable {
         return "Client";
     }
 
+    /** Asks the server for its version and what it can do. The client does not call this before another call. */
+    public ServerInfo info() {
+        needStack();
+        Answer answer = transport.send(infoCall());
+        ServerInfo info = read("info", answer.body(), () -> Answers.info(answer.body(), answer.requestId()));
+        if (info.version().isEmpty()) {
+            throw notLobster("info");
+        }
+        return info;
+    }
+
     /** The collections and their fields as text, for people and agents. */
     public String describe() {
         needStack();
@@ -357,8 +372,8 @@ public final class Client implements AutoCloseable {
         Map<String, Object> request = writeRequest(changes, "");
         request.put("dry_run", true);
         Answer answer = transport.send(post("dry run", "/v1/write", request, true, false));
-        // A server that does not know dry_run has perhaps saved the changes.
-        if (!read("dry run", answer.body(), () -> Answers.isDryRun(answer.body()))) {
+        // Without a clear word that this was a dry run, nothing shows that the changes were not saved.
+        if (!written("dry run", answer, got -> Answers.isDryRun(got.body()))) {
             throw notLobster("dry run").asUnknownOutcome();
         }
         return read("dry run", answer.body(), () -> Answers.dryRun(answer.body(), answer.requestId()));
@@ -381,6 +396,9 @@ public final class Client implements AutoCloseable {
                 }
                 if ("expected".equals(name) && Values.isEmpty(value)) {
                     throw refuse("expected needs at least one value. Without a comparison, leave it out");
+                }
+                if ("fill".equals(name) && change.operation.equals(Change.ADD_FIELDS) && Values.isWrongFill(value)) {
+                    throw refuse(Change.WRONG_FILL);
                 }
                 written.put(name, value);
             });
@@ -417,14 +435,33 @@ public final class Client implements AutoCloseable {
     }
 
     /**
-     * Saves a file in a record that exists.
+     * Saves a file in a record that exists. It replaces each file that is there.
      *
      * @return the number of the change in the history, as {@link WriteResult#change()}
      */
     public long uploadFile(FilePlace place, NewFile file) {
         needStack();
+        return upload(target(place), file, "");
+    }
+
+    /**
+     * Saves a file in a record that exists, only when the field has the expected file, or none. When it has another
+     * one, the server saves nothing, and the error is {@link LobsterException.RecordChanged}.
+     *
+     * @return the number of the change in the history, as {@link WriteResult#change()}
+     */
+    public long uploadFile(FilePlace place, NewFile file, ExpectedFile expected) {
+        needStack();
+        if (expected == null) {
+            throw refuse("the expected file must not be null. Use ExpectedFile.noFile() for a field without a file");
+        }
+        // The hash is as private as the file, so it goes only into a header.
+        String comparison = expected.sha256.isEmpty() ? "&expected=null" : "&expected=sha256";
+        return upload(target(place) + comparison, file, expected.sha256);
+    }
+
+    private long upload(String target, NewFile file, String expectedHash) {
         Moment start = keys.clock.get();
-        String target = target(place);
         Values.checkFileName(file.name());
         if (file.content().length > MAX_FILE) {
             throw refuse("a file can have at most 25 MiB");
@@ -435,7 +472,7 @@ public final class Client implements AutoCloseable {
             throw refuse("the media type is not valid");
         }
         Call call = new Call("upload", "PUT", target, file.content(), type,
-                Values.encode(file.name()), Transport.JSON, MAX_RESPONSE, true, false, false, false);
+                Values.encode(file.name()), expectedHash, Transport.JSON, MAX_RESPONSE, true, false, false, false);
         Function<Answer, Long> reader = answer -> Answers.uploaded(answer.body());
         return written("upload",
                 sending("upload", () -> keys.sendOnce(call, transport.limitOf(call), start)), reader);
@@ -443,13 +480,31 @@ public final class Client implements AutoCloseable {
 
     /**
      * Gets the file of a record into memory. It saves nothing: choose the path yourself, and do not make it from
-     * the name, which comes from the person who saved the file.
+     * the name, which comes from the person who saved the file. The client compares the content with the hash that the
+     * server sends.
      */
     public StoredFile downloadFile(FilePlace place) {
         needStack();
         Answer answer = transport.send(get("download", target(place), Transport.BYTES, MAX_FILE, true));
-        return read("download", NOTHING, () -> new StoredFile(
-                Values.downloadName(answer.head().one("content-disposition")), answer.body(), answer.requestId()));
+        String name = read(
+                "download", NOTHING, () -> Values.downloadName(answer.head().one("content-disposition")));
+        return new StoredFile(name, answer.body(), checkedHash(answer), answer.requestId());
+    }
+
+    /** Returns the hash in the header of a download, or nothing when there is no header. */
+    private static Optional<String> checkedHash(Answer answer) {
+        List<String> values = answer.head().headers().getOrDefault("lobster-file-sha256", List.of());
+        if (values.isEmpty()) {
+            return Optional.empty();
+        }
+        if (values.size() > 1 || !Values.isHash(values.get(0))) {
+            throw new LobsterException.Protocol(
+                    Facts.of("download"), "the answer has no valid hash of the file");
+        }
+        if (!read("download", NOTHING, () -> Values.hashOf(answer.body())).equals(values.get(0))) {
+            throw LobsterException.wrongFile();
+        }
+        return Optional.of(values.get(0));
     }
 
     private static String target(FilePlace place) {
@@ -464,7 +519,7 @@ public final class Client implements AutoCloseable {
     public Backup backup() {
         needStack();
         Moment start = keys.clock.get();
-        Call call = new Call("backup", "POST", "/v1/backup", NOTHING, "", "", Transport.JSON,
+        Call call = new Call("backup", "POST", "/v1/backup", NOTHING, "", "", "", Transport.JSON,
                 MAX_RESPONSE, false, false, false, false);
         Function<Answer, Backup> reader = answer -> Answers.backup(answer.body(), answer.requestId());
         return written("backup",
@@ -474,8 +529,8 @@ public final class Client implements AutoCloseable {
     /** Returns while the server runs, and throws an error when it does not. It does not send the token. */
     public void health() {
         needStack();
-        transport.send(new Call("health", "GET", "/healthz", NOTHING, "", "", Transport.TEXT, 1024, false, true,
-                true, true));
+        transport.send(new Call("health", "GET", "/healthz", NOTHING, "", "", "", Transport.TEXT, 1024, false,
+                true, true, true));
     }
 
     /**
@@ -485,21 +540,21 @@ public final class Client implements AutoCloseable {
     public boolean ready() {
         needStack();
         try {
-            transport.send(new Call("ready", "GET", Transport.READY, NOTHING, "", "", Transport.TEXT, 1024, false,
-                    true, true, true));
+            transport.send(new Call("ready", "GET", Transport.READY, NOTHING, "", "", "", Transport.TEXT, 1024,
+                    false, true, true, true));
             return true;
         } catch (LobsterException.Busy e) {
             return false;
         }
     }
 
-    /** The question if the server keeps keys. */
-    static Call info() {
+    /** This is also the question if the server keeps keys. */
+    static Call infoCall() {
         return get("info", "/v1/info", Transport.JSON, MAX_RESPONSE, false);
     }
 
     private static Call get(String operation, String target, String wants, int max, boolean isFile) {
-        return new Call(operation, "GET", target, NOTHING, "", "", wants, max, isFile, true, true, false);
+        return new Call(operation, "GET", target, NOTHING, "", "", "", wants, max, isFile, true, true, false);
     }
 
     private static Call post(
@@ -508,8 +563,8 @@ public final class Client implements AutoCloseable {
         if (body.length > MAX_REQUEST) {
             throw refuse("a request can have at most 4 MiB");
         }
-        return new Call(operation, "POST", target, body, Transport.JSON, "", Transport.JSON, MAX_RESPONSE, false,
-                isRead, canRepeat, false);
+        return new Call(operation, "POST", target, body, Transport.JSON, "", "", Transport.JSON, MAX_RESPONSE,
+                false, isRead, canRepeat, false);
     }
 
     /** Reads a part of an answer. The body is only for the reason when the part is wrong. */
@@ -517,7 +572,7 @@ public final class Client implements AutoCloseable {
         try {
             return answer.get();
         } catch (Wrong e) {
-            throw wrong(operation, body, e, ". Ask for fewer rows, fields or entries");
+            throw wrong(operation, body, e, CAN_ASK_FOR_LESS.contains(operation));
         } catch (OutOfMemoryError e) {
             throw e;
         } catch (RuntimeException | Error e) {
@@ -525,15 +580,26 @@ public final class Client implements AutoCloseable {
         }
     }
 
-    /** The error for an answer that the client cannot read. The advice is for an answer over a limit of this client. */
-    private static LobsterException wrong(String operation, byte[] body, Wrong wrong, String advice) {
+    /**
+     * The error for an answer that the client cannot read.
+     *
+     * @param canAskForLess adds this advice for an answer over a limit of this client
+     */
+    private static LobsterException wrong(String operation, byte[] body, Wrong wrong, boolean canAskForLess) {
         if (JsonReader.hasRepeatedNames(body)) {
             return repeatedName(Facts.of(operation));
         } else if (wrong.things.isEmpty()) {
             return notLobster(operation);
         }
-        return tooLarge(operation, "the answer has too many " + wrong.things + " for this client (limit "
-                + String.format(Locale.ROOT, "%,d", wrong.most) + ")" + advice);
+        // String.format and the first + of Java need much stack, and this must not hide the real reason.
+        StringBuilder limit = new StringBuilder(Integer.toString(wrong.most));
+        for (int at = limit.length() - 3; at > 0; at -= 3) {
+            limit.insert(at, ',');
+        }
+        StringBuilder reason = new StringBuilder("the answer has too many ").append(wrong.things)
+                .append(" for this client (limit ").append(limit).append(')');
+        return tooLarge(operation,
+                reason.append(canAskForLess ? ". Ask for fewer rows, fields or entries" : "").toString());
     }
 
     /** Sends a call that can save something. The inner code makes this error too, when it has the stack for it. */
@@ -550,8 +616,8 @@ public final class Client implements AutoCloseable {
         try {
             return reader.apply(answer);
         } catch (Wrong e) {
-            // Without advice: to ask for less is wrong after a write.
-            throw wrong(operation, answer.body(), e, "").asUnknownOutcome();
+            // To ask for less is wrong after a write.
+            throw wrong(operation, answer.body(), e, false).asUnknownOutcome();
         } catch (OutOfMemoryError e) {
             throw e;
         } catch (LobsterException e) {

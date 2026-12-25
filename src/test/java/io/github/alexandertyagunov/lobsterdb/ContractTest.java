@@ -37,6 +37,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -230,7 +231,7 @@ final class ContractTest {
                     + ",\"collection\":\"orders\",\"id\":\"9\"}],\"defaults_complete\":false," + TYPES + "}");
             equal("write",
                     new WriteResult(List.of(OptionalLong.of(9)), 41, List.of(new Defaults("orders", 9, want)), true,
-                            null, false, ID),
+                            null, Optional.of(List.of()), Optional.of(List.of()), Map.of(), false, ID),
                     client.write(INSERT));
 
             List<RecordChange> changes = List.of(
@@ -240,7 +241,8 @@ final class ContractTest {
             String records = "[{\"collection\":\"orders\",\"id\":\"9\",\"before\":null,\"after\":" + record + "},"
                     + "{\"before\":\"purged\",\"after\":{\"total\":null},\"collection\":\"orders\",\"id\":\"8\"}]";
             answer.set("{\"committed\":false,\"dry_run\":true,\"more\":2,\"records\":" + records + "," + TYPES + "}");
-            equal("dry run", new DryRunResult(changes, 2, null, ID), client.dryRun(INSERT));
+            equal("dry run", new DryRunResult(changes, 2, null, List.of(), List.of(), Map.of(), ID),
+                    client.dryRun(INSERT));
 
             String entry = "\"change\":41,\"at\":\"2026-12-24T04:33:42.5Z\",\"by\":\"web\","
                     + "\"reason\":\"r\",\"records\":1";

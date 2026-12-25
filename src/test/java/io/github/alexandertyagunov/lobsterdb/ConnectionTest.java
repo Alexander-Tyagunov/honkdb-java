@@ -284,7 +284,7 @@ final class ConnectionTest {
     /** The part of a call from the first byte of the request to the last one of the answer. */
     private static void guarded(String operation, boolean isRead, Supplier<Integer> defect) {
         var call = new Transport.Call(
-                operation, "POST", "/", new byte[0], "", "", "", 1, false, isRead, false, false);
+                operation, "POST", "/", new byte[0], "", "", "", "", 1, false, isRead, false, false);
         var outcome = Transport.guarded(call, () -> {
             throw new AssertionError(defect.get());
         });

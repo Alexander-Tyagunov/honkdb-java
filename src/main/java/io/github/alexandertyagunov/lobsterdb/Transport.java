@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -41,15 +42,29 @@ final class Transport implements AutoCloseable {
     private static final String NOT_FROM_API = "the answer does not come from the API of LobsterDB";
 
     /**
+     * The codes in the API contract after which a write saved nothing. A code of a later server can mean something
+     * else.
+     */
+    static final Set<String> KNOWN_CODES = Set.of(
+            "backup_running", "broken_link", "busy", "check_failed", "cursor_expired", "disk_full", "forbidden",
+            "id_exists", "invalid_input", "invalid_query", "invalid_request", "invalid_value", "key_reused",
+            "method_not_allowed", "no_backup_dir", "not_allowed", "not_found", "not_unique", "query_timeout",
+            "query_too_large", "rate_limited", "record_changed", "record_not_found", "request_timeout",
+            "request_too_large", "required", "result_too_large", "roles_can_use", "unauthorized", "unknown_name",
+            "write_too_large", "wrong_host");
+
+    /**
      * One request, and what the client can do when it fails.
      *
+     * @param fileHash the hash of the file that an upload replaces, or an empty text
      * @param isRead it changes nothing, so a lost answer is not an unknown outcome
      * @param canRepeat the client can send it again itself
      * @param isPublic it needs no token
      */
     record Call(
-            String operation, String method, String target, byte[] body, String sends, String fileName, String wants,
-            long max, boolean isFile, boolean isRead, boolean canRepeat, boolean isPublic) {
+            String operation, String method, String target, byte[] body, String sends, String fileName,
+            String fileHash, String wants, long max, boolean isFile, boolean isRead, boolean canRepeat,
+            boolean isPublic) {
         @Override
         public String toString() {
             return "Call(" + operation + ")";
@@ -291,6 +306,10 @@ final class Transport implements AutoCloseable {
         if (!call.fileName.isEmpty()) {
             lines.add("Lobster-File-Name: " + call.fileName);
         }
+        if (!call.fileHash.isEmpty()) {
+            // Not in the address, because a proxy can write that to its log.
+            lines.add("Lobster-File-Expected: " + call.fileHash);
+        }
         if (!call.method.equals("GET")) {
             lines.add("Content-Length: " + call.body.length);
         }
@@ -370,7 +389,9 @@ final class Transport implements AutoCloseable {
         // after it passed the request on.
         boolean hasCode = !facts.code().isEmpty();
         boolean savedNothing = hasCode && (status < 500 || status == 503 || status == 507);
-        LobsterException error = error(facts, hasCode ? "" : NOT_FROM_API);
+        boolean isUnclear = savedNothing && !call.isRead && !KNOWN_CODES.contains(facts.code());
+        LobsterException error = error(
+                facts, !hasCode ? NOT_FROM_API : isUnclear ? LobsterException.LOOK_AT_DATA : "");
         if (!savedNothing && !call.isRead) {
             return new Failure(error.asUnknownOutcome(), NEVER);
         }
@@ -385,6 +406,8 @@ final class Transport implements AutoCloseable {
             ServerText text = new ServerText("", "", -1, -1, facts.text().position());
             return new LobsterException.RecordChanged(
                     new Facts(facts.operation(), status, facts.code(), facts.requestId(), text), reason);
+        } else if (status == 409 && facts.code().equals("roles_can_use")) {
+            return new LobsterException.RolesCanUse(facts);
         } else if (status == 401 || status == 403) {
             return new LobsterException.Auth(facts, reason);
         } else if (status == 408) {

@@ -26,7 +26,7 @@ The examples work with the demo shop. `lobster demo shop.lobster` makes it, and 
 [page about the server](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#start) tells how to start
 a server with it.
 
-The four examples on this page are the inside of a method. The package of the client is
+The six examples on this page are the inside of a method. The package of the client is
 `io.github.alexandertyagunov.lobsterdb`. The types for data, such as `Result`, are in its class `Types`.
 
 ```java
@@ -72,6 +72,8 @@ a difference between `24.5` and `24.50`, so compare amounts with `compareTo`.
 
 For `in $name`, give a `List`. `Map.of` does not accept `null`, so use a `HashMap` for a record with a field that has no
 value.
+
+A later server can have a type that this version does not know. Its value is a `Json`, as the server sent it.
 
 A `Json` value is the text that the database has. An object in it can have a name two times, and the client does not
 change this. Many programs that read JSON then use only the last value.
@@ -156,7 +158,8 @@ Change.update("items", 2, Map.of("quantity", 4)).expecting(Map.of("quantity", 3)
 
 When one of them is different now, `write` saves nothing of the call, and the error is `RecordChanged`. `position()` is
 the number of the change. The client does not repeat the write. Read the record again before you decide. `null` is for a
-field without a value.
+field without a value. For a field of the type `file`, give the hash of the file, see
+[Replace only the file that you read](#replace-only-the-file-that-you-read).
 
 The client refuses `expecting` without a value, and a `Change.operation` whose `expected` is `null` or empty. It sends
 nothing, and the error is `Request`. To write without a comparison, leave `expected` out.
@@ -197,6 +200,8 @@ tell the id. The server does this only when it repeats an earlier answer, see
 `create_collection`. [Fields and rules](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/fields.md#make-a-collection)
 shows the operations that change the schema, and
 [Writes](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#writes) the others.
+
+`other()` of both results has the members of the answer that this version does not read, such as those of a later server.
 
 ### When the answer is lost
 
@@ -257,7 +262,7 @@ write can be saved twice.
   either, so stop the programs that write before you restore one.
 
 `replayed()` of the result is true when the answer is a repeated one. Such an answer has no `defaults()`, and the id of a
-new record can be empty.
+new record can be empty. `addedFields()` and `secondLinks()` can be empty too, see [Add a field](#add-a-field).
 
 `UnknownOutcome` stays possible, for example when all tries fail. **Look before you call `write` again**, because a new
 call has a new key, so the server cannot know that it is the same write.
@@ -268,6 +273,71 @@ A write that is on its way can also arrive late, for example when a network hold
 The server keeps at most 200,000 keys for one token. With keys that it keeps for about 70 minutes, this is about 47
 writes in each second. After that, it answers `Busy`. Put several changes into one write when you have more.
 For 70 minutes after a start of the server, the keys from before the start count too.
+
+## Add a field
+
+`Change.addFields` adds fields to a collection that has records. It needs a token with the role `write` or `admin`. A
+token with a role of the database cannot do it.
+
+**This example works only one time with each database**, because it adds the field `country` to `products`. Try it with
+the demo shop.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    // Warning: this adds a field to products, so it works one time with a database. Try it with the demo shop.
+    Change country = Change.addFields("products", List.of(Map.of("name", "country", "type", "string")))
+            .filling(Map.of("country", "DE"));
+    for (var field : db.dryRun(List.of(country)).addedFields()) {
+        System.out.println(field.field() + " " + field.filled() + " " + field.visibleToRoles().names());
+    }
+    db.write(List.of(country));
+} catch (LobsterException.RolesCanUse e) {
+    System.err.println("Roles of the database would see or write the new field. Ask who decides about them.");
+    System.exit(1);
+}
+```
+
+1. `dryRun` saves nothing. The example prints each new field, the number of records that get the value of `filling`, and
+   the roles of the database that would see the field.
+2. `write` adds the field. When a role of the database would see or write it, the server saves nothing, and the error is
+   `RolesCanUse` with the code `roles_can_use`.
+3. A person looks at the roles and decides. After a yes, add `.rolesCanUse(true)` to the change and write again. The
+   client never adds this itself, also not after a dry run or after the error.
+
+A field has the members of a field in `create_collection`, such as `required`, `unique` and `default`, see
+[Fields and rules](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/fields.md#make-a-collection).
+
+`filling` gives one value to all records that are there. Without it, they have no value in the new field, so a
+`required` field needs `filling` when the collection has records. The client refuses a `filling` without a value or with
+a `null`. The server refuses one for a field of the type `json` or `file`.
+
+`visibleToRoles()` and `writableByRoles()` have three forms:
+
+| The token | `any()` | `names()` |
+| --- | --- | --- |
+| has the role `admin` | if a role has access | the names |
+| has the role `write` | if a role has access | empty |
+| gets no information, such as after a `write` | empty | empty |
+
+An empty `Optional` means that the server did not tell it. **Then a role can still have access.** A list of names without
+a name means that no role has access.
+
+After a `write`, `addedFields()` and `secondLinks()` are an `Optional` with a list. It is empty when the server did not
+tell the list. This is so for a repeated answer, see [Repeat a write safely](#repeat-a-write-safely). The write is saved,
+and an empty `Optional` does not mean that no field was added. `describe` shows the fields.
+
+`secondLinks()` is a warning. The collection now has two links to the same other collection, so `has()` in a query must
+name one of them. `use()` has the text for this, such as `has(orders.customer)`. Correct the queries that use `has()` with
+this collection.
+
+An earlier server does not know `add_fields` and refuses it with `Request`. `info` tells what the server can do:
+
+```text
+boolean canAdd = db.info().schemaChanges().contains("add_fields");
+```
+
+`info` also has the version of the server, and in `keyLife()` how long it keeps the key of a write. The client does not
+call `info` before `addFields`.
 
 ## Files
 
@@ -296,6 +366,44 @@ do not use it as a path.
 `uploadFile` saves a file in a record that exists. It refuses a name that could be a path, and a name with invisible
 characters. The name goes into a header and not into the address, because a proxy can write addresses to its log.
 
+### Replace only the file that you read
+
+Without a comparison, `uploadFile` replaces each file that is there. With `ExpectedFile.hash`, it replaces only the file
+with this hash. This example needs the record of the example before it:
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    FilePlace place = new FilePlace("documents", 1, "scan");
+    var read = db.downloadFile(place);
+    String paid = new String(read.content(), StandardCharsets.UTF_8) + "paid\n";
+    NewFile file = new NewFile("march.txt", "", paid.getBytes(StandardCharsets.UTF_8));
+    db.uploadFile(place, file, ExpectedFile.hash(read.sha256().orElseThrow()));
+} catch (LobsterException.RecordChanged e) {
+    System.err.println("Another client changed the file. Read it again.");
+    System.exit(1);
+}
+```
+
+- `ExpectedFile.noFile()` is for a field without a file. When a file is there, the server saves nothing.
+- When another file is there, the error is `RecordChanged`, and nothing was saved.
+- After `UnknownOutcome`, the file can be saved or not. The client never sends an upload again. Download the file and
+  compare its hash.
+- The hash is the SHA-256 of the content, as 64 characters. A `FileInfo` in the result of a query has it too. The
+  comparison looks only at the content, and not at the name or the type of the file.
+- `sha256()` is empty when the server does not tell it. `ExpectedFile.hash` refuses `null` and each text of another form.
+- An earlier server does not know the comparison. It refuses the upload with `Request` and saves nothing.
+- **Keep a hash as private as the file.** A person who has the hash can check a guess of the content, such as each amount
+  in a short bill. The client sends it in a header and not in the address, and shows it in no error.
+
+`downloadFile` compares the content with the hash that the server sends. When they are different, it returns no file, and
+the error is `Protocol` with the code `file_hash_mismatch`.
+
+To remove a file only if it is the one that you read, use `expecting` with the hash:
+
+```text
+Change.update("documents", 1, Collections.singletonMap("scan", null)).expecting(Map.of("scan", hash))
+```
+
 ## Errors
 
 Each error is a `LobsterException`, which no method must declare. Its class tells what a program can do:
@@ -304,7 +412,8 @@ Each error is a `LobsterException`, which no method must declare. Its class tell
 | --- | --- |
 | `Config` | the address, the token or an option is not valid. Nothing was sent |
 | `Request` | the client or the server refused the input. Nothing was saved |
-| `RecordChanged` | a record does not have the values that the write expects. Nothing was saved |
+| `RolesCanUse` | roles of the database would see or write a new field, see [Add a field](#add-a-field). Nothing was saved. This class is a subclass of `Request` |
+| `RecordChanged` | a record does not have the values or the file that the write expects. Nothing was saved |
 | `Auth` | the token is not valid, or its role does not permit the call |
 | `Connection` | there is no connection, or it broke. A write was not sent |
 | `Timeout` | there was no answer in time, or the thread was interrupted. No write was saved |
@@ -313,10 +422,11 @@ Each error is a `LobsterException`, which no method must declare. Its class tell
 | `Protocol` | the answer is not one of this API, or it is too large |
 | `UnknownOutcome` | a write was sent, and there is no clear answer. **It can be saved** |
 
-- `code()` is the reason for programs, such as `not_unique`. Three codes come only from the client. `repeated_name` is
+- `code()` is the reason for programs, such as `not_unique`. Four codes come only from the client. `repeated_name` is
   for an answer with an object that has a name two times, because two programs can read it in two ways.
   `answer_too_large` is for an answer over a [limit](#limits) of this client. `request_check_failed` is for an answer
-  that has no proof that it is for this request, see [Connection](#connection).
+  that has no proof that it is for this request, see [Connection](#connection). `file_hash_mismatch` is for a download
+  whose content does not have the hash that the server sent.
 - `requestId()` finds the call in the log of the server.
 - `position()` is the number of the change. `start()` and `end()` mark the wrong part of the query.
 - The text of an error has no value, no token and no address.
@@ -325,6 +435,10 @@ Each error is a `LobsterException`, which no method must declare. Its class tell
 
 After a write, only an answer of the server itself with a code tells that nothing was saved. Each other answer, such as
 a `503` of a proxy, is `UnknownOutcome`.
+
+A later server can send a code that this version does not know. The class then comes from the status, and `code()` has
+the code. After a write with such a code, it is not certain that nothing was saved. The text of the error tells this.
+Look at what is saved before you send the write again.
 
 `toString` of each type of this client shows only a summary, also inside a record of your own. The lists and maps that
 you take out of a result, such as `rows()`, print their values. A library that writes the parts of an object as JSON or
@@ -390,8 +504,8 @@ also for `expected`, a trigger, a role and the history.
 
 The client repeats a read at most two times: after a broken connection, and after the status 429 or 503 when the answer
 has the header `Retry-After`. It waits for the time in this header, at most 10 s, and never longer than the time of the
-call. The reads are `describe`, `query`, `history`, `downloadFile`, `health` and `ready`. A busy server is an answer for
-`ready`, so this call does not wait for it. The client repeats no upload, no backup and no `dryRun`, and a write only
+call. The reads are `info`, `describe`, `query`, `history`, `downloadFile`, `health` and `ready`. A busy server is an
+answer for `ready`, so this call does not wait for it. The client repeats no upload, no backup and no `dryRun`, and a write only
 with [`writeKeys(true)`](#repeat-a-write-safely). `edit` makes a new write after it has read the record again, and only
 when the server told that the earlier one saved nothing.
 
@@ -404,5 +518,5 @@ scripts/check.sh "$JAVA_HOME" /path/to/lobster
 The first argument is the folder of a JDK, and the second is the program `lobster`. The script downloads nothing. It
 compiles the client, runs all tests, and fails when a test did not run.
 
-The four examples come from [src/example/java](../src/example/java). A test runs them against a server with the demo
+The six examples come from [src/example/java](../src/example/java). A test runs them against a server with the demo
 shop, and another one compares them with this page.

@@ -27,6 +27,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 
 /** Values to JSON and back. */
@@ -140,8 +141,9 @@ final class ValuesTest {
                 "stats":{"plan":"p","rows":2,"scanned":5,"truncated":true,"elapsed_us":7,"new":[{}]},"new":1}""");
         equal("values", List.of(Long.MAX_VALUE, 2L, 1e20, new BigDecimal("0.123456789"), new BigDecimal("12.50"), true,
                 "a\n\u00fc", "b", LocalDate.of(2026, 1, 31), Instant.parse("2026-01-02T02:04:05.678901Z"),
-                new Appointment(LocalDateTime.of(2027, 5, 3, 9, 0), "Europe/Paris"), new FileInfo("a", "b", 3),
-                new Json("{\"x\": 1}"), new Json("[1]")), result.rows().get(0));
+                new Appointment(LocalDateTime.of(2027, 5, 3, 9, 0), "Europe/Paris"),
+                new FileInfo("a", "b", 3, Optional.empty()), new Json("{\"x\": 1}"), new Json("[1]")),
+                result.rows().get(0));
         equal("nulls", Collections.nCopies(14, null), result.rows().get(1));
         equal("stats", new Stats("p", 2, 5, true, Duration.ofNanos(7000)), result.stats());
         equal("records", 2L, result.records().get(0).get("b"));
@@ -198,7 +200,8 @@ final class ValuesTest {
                 oneValue("appointment", "[[\"2027-05-03T09:00[Europe/Paris]\"]]", "1"),
                 "{\"types\":{\"a\":{\"b\":\"date\"}},\"records\":[{\"collection\":\"a\",\"id\":\"1\","
                         + "\"before\":\"purged\",\"after\":{\"b\":\"2026-01-31\",\"c\":[{}]}}],"
-                        + "\"committed\":false,\"dry_run\":true,\"more\":0}",
+                        + "\"committed\":false,\"dry_run\":true,\"more\":0,\"added_fields\":[{\"collection\":\"a\","
+                        + "\"field\":\"b\",\"filled\":1,\"visible_to_roles\":[\"r\"]}],\"new\":1}",
                 "{\"changes\":[{\"change\":1,\"at\":\"2026-01-02T02:04:05Z\",\"before\":null,\"after\":{}}]}");
         // The seed is fixed, so a failure comes back.
         Random random = new Random(7600);
@@ -217,7 +220,8 @@ final class ValuesTest {
             }
             byte[] body = text.toString().getBytes(StandardCharsets.ISO_8859_1);
             for (Runnable reader : List.<Runnable>of(() -> Answers.result(body, ""), () -> Answers.dryRun(body, ""),
-                    () -> Answers.history(body, "a", false, ""), () -> Answers.written(body, 5, false, ""))) {
+                    () -> Answers.history(body, "a", false, ""), () -> Answers.written(body, 5, false, ""),
+                    () -> Answers.info(body, ""))) {
                 try {
                     reader.run();
                     read++;

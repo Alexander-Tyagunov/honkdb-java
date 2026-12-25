@@ -327,11 +327,14 @@ final class IdsTest {
         }
     }
 
-    /** Imports a value with more levels than a request can have. */
+    /**
+     * Imports a value with more levels than one in a request can have, because the levels of the request count there.
+     * sdk12_LevelsOfAnAnswer has the deeper values of records from an earlier version.
+     */
     @Test
     static void server_LevelsOfJson() throws Exception {
-        // The import refuses a file with more levels.
-        String value = "[".repeat(125) + "1" + "]".repeat(125);
+        // The import refuses a value with more levels.
+        String value = "[".repeat(64) + "1" + "]".repeat(64);
         Path file = Files.createTempFile("deep", ".json");
         Files.writeString(file, "[{\"n\":1,\"more\":" + value + "},{\"n\":2,\"more\":{\"a\":1}}]");
         try (RealServer server = new RealServer(false, List.of("import", file.toString(), "--into", "things"));
