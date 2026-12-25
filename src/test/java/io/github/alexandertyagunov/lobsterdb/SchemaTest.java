@@ -344,7 +344,8 @@ final class SchemaTest {
             return write(out, next.get());
         };
         try (FakeServer fake = FakeServer.withInfo(handler);
-                Client client = Client.builder(fake.address(), TOKEN).reuseConnections(false).build()) {
+                Client client = Client.builder(fake.address(), TOKEN).reuseConnections(false).writeKeys(false)
+                        .build()) {
             Map<String, ServerInfo> good = Map.of(
                     "{\"version\":\"0.2.0\"}", new ServerInfo("0.2.0", List.of(), Duration.ZERO, ID),
                     "{\"version\":\"0.3.0\",\"idempotency\":null,\"schema_changes\":[],\"new\":{\"a\":1}}",
