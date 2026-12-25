@@ -75,6 +75,7 @@ final class ContractTest {
                 new Outcome(413, Marks.BOTH, "request_too_large", request, request),
                 new Outcome(421, Marks.BOTH, "wrong_host", request, request),
                 new Outcome(422, Marks.BOTH, "query_timeout", request, request),
+                new Outcome(422, Marks.BOTH, "write_too_large", request, request),
                 new Outcome(429, Marks.BOTH, "rate_limited", busy, busy),
                 new Outcome(500, Marks.BOTH, "internal", unknown, server),
                 new Outcome(502, Marks.BOTH, "a_new_code", unknown, server),

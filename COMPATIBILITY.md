@@ -2,8 +2,8 @@
 
 | | Version |
 | --- | --- |
-| LobsterDB in the tests | 0.2.0, not released, commit `7401795bf5b465b7a9fb5c663ffd70be5badb66570f80701c702d9911e048af9` |
-| [Cases of LobsterDB for each client](conformance/cases/README.md) | 1.3, from the same commit |
+| LobsterDB in the tests | 0.2.0, not released, commit `ce315873711b0bd667dfb547d84c36c5141f3409703c345561d63214a71f82ae` |
+| [Cases of LobsterDB for each client](conformance/cases/README.md) | 1.4, from the same commit |
 | Version of the API | 1 |
 | Java | 17.0.21, 21.0.13, 25.0.5, 27.0.1 |
 | System | macOS on Apple silicon |
