@@ -17,6 +17,7 @@ import io.github.alexandertyagunov.lobsterdb.Types.Json;
 import io.github.alexandertyagunov.lobsterdb.Types.Param;
 import io.github.alexandertyagunov.lobsterdb.Types.WriteResult;
 import java.io.OutputStream;
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -29,7 +30,7 @@ import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** The ids of records, and answers with many levels. */
+/** The ids of records, answers with many levels, and long numbers. */
 final class IdsTest {
     private static final Class<LobsterException.UnknownOutcome> UNKNOWN = LobsterException.UnknownOutcome.class;
     private static final Class<LobsterException.Request> REQUEST = LobsterException.Request.class;
@@ -244,6 +245,86 @@ final class IdsTest {
         long one = leastTime(1, text);
         long many = leastTime(120, text);
         isTrue("one level needs " + one + " ns, and 120 levels need " + many + " ns", many < 5 * one);
+    }
+
+    /** Numbers of 1,000 digits, with those of the exponent, and one that is a little longer. */
+    private static final List<String> LONG_NUMBERS = List.of(
+            "-0." + "9".repeat(999) + "E-0400", "-0." + "9".repeat(996) + "E-400", "9".repeat(1000),
+            "-" + "7".repeat(1000), "1." + "7".repeat(996) + "e+308", "1e-" + "0".repeat(996) + "400", "1e400",
+            "1E+0400", "0e400", "1e-400", "1.50", "-0", "18446744073709551617");
+    private static final List<String> WRONG_NUMBERS = List.of(
+            "9".repeat(1011), "0." + "9".repeat(1009), "1e-" + "0".repeat(1008), "1e401", "1E+401", "-1.5e-401",
+            "0e401", "1e-999999999", "0e9999999999999999999999", "1e4294967297", "1e18446744073709551616",
+            "1e-" + "0".repeat(900) + "401");
+
+    /** A value alone, in a list, and deep in a json value. */
+    private static List<String> around(String number) {
+        return List.of(number, "[1," + number + "]",
+                "{\"a\":[{\"b\":" + number + ",\"" + number + "\":[" + number + "]}]}");
+    }
+
+    @Test
+    static void sdk12_LongNumbers() throws Exception {
+        for (String number : LONG_NUMBERS) {
+            for (String value : around(number)) {
+                for (String type : List.of("json", "new")) {
+                    Object read = Answers.result(result("\"" + type + "\"", value), "").rows().get(0).get(0);
+                    equal(type, value, ((Json) read).text());
+                }
+                byte[] dry = ("{\"types\":{\"t\":{\"j\":\"json\"}},\"more\":0,\"records\":[{\"collection\":\"t\","
+                        + "\"id\":\"1\",\"before\":null,\"after\":{\"j\":" + value + ",\"new\":" + value + "}}]}")
+                        .getBytes(StandardCharsets.UTF_8);
+                equal("record", Map.of("j", new Json(value), "new", new Json(value)),
+                        Answers.dryRun(dry, "").records().get(0).after().record());
+                equal("sent", value, new String(Values.write(new Json(value)), StandardCharsets.UTF_8));
+            }
+            // A program can calculate with each number that the client gives it.
+            BigDecimal exact = new BigDecimal(number);
+            isTrue("digits", exact.toPlainString().length() < 1500 && exact.toBigInteger().bitLength() < 5000);
+            // The nearest float. It is infinite for a number that is too large.
+            isTrue("double", Double.parseDouble(number) == exact.doubleValue());
+        }
+        String small = LONG_NUMBERS.get(0);
+        equal("float", Double.parseDouble(small),
+                Answers.result(result("\"float\"", small), "").rows().get(0).get(0));
+    }
+
+    @Test
+    static void sdk12_NumbersThatAreTooLong() throws Exception {
+        for (String number : WRONG_NUMBERS) {
+            for (String value : around(number)) {
+                for (String type : List.of("json", "new")) {
+                    isWrong(type, () -> Answers.result(result("\"" + type + "\"", value), ""));
+                }
+                fails(REQUEST, "sent", () -> Values.write(new Json(value)));
+            }
+            isWrong("float", () -> Answers.result(result("\"float\"", number), ""));
+        }
+        String answer = new String(result("\"json\"", "[1e401]"), StandardCharsets.UTF_8);
+        try (FakeServer fake = FakeServer.sending(FakeServer.json(answer));
+                Client client = new Client(fake.address(), TOKEN)) {
+            fails(LobsterException.Protocol.class, "query", () -> client.query("a"));
+        }
+        // The largest answer. The time is for a busy computer.
+        byte[] large = result("\"json\"", "9".repeat(16 << 20));
+        long start = System.nanoTime();
+        isWrong("16 MiB", () -> Answers.result(large, ""));
+        long took = System.nanoTime() - start;
+        isTrue("it needs " + took + " ns", took < 2_000_000_000L);
+    }
+
+    /** An older server rounds the numbers, and a newer one keeps their text. The client reads both. */
+    @Test
+    static void server_NumbersOfJson() throws Exception {
+        try (RealServer server = new RealServer(); Client client = server.client("admin")) {
+            Map<String, Object> field = Map.of("name", "more", "type", "json");
+            client.write(List.of(Change.operation("create_collection",
+                    Map.of("collection", "things", "fields", List.of(field)))));
+            String all = "[1.50,-0." + "9".repeat(996) + "E-400,[{\"a\":" + "7".repeat(300) + "}],1e-400]";
+            client.write(List.of(Change.insert("things", Map.of("more", new Json(all)))));
+            String got = ((Json) client.query("things | select more").rows().get(0).get(0)).text();
+            isTrue("value", got.startsWith("[1.5,") || got.equals(all));
+        }
     }
 
     /** Imports a value with more levels than a request can have. */

@@ -258,7 +258,8 @@ final class Values {
         } catch (Wrong e) {
             // The same error as for a wrong char.
         }
-        throw refuse("a Json is not valid JSON, has too many levels, or an object in it has a name twice");
+        throw refuse("a Json is not valid JSON, has too many levels or a number that is too long, or an object in it "
+                + "has a name twice");
     }
 
     private static void writeFile(StringBuilder out, NewFile file) {

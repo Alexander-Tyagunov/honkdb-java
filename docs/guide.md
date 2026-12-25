@@ -76,8 +76,18 @@ value.
 A `Json` value is the text that the database has. An object in it can have a name two times, and the client does not
 change this. Many programs that read JSON then use only the last value.
 
-In a `json` value that you save, the server keeps whole numbers from -2^63 to 2^64 - 1. It rounds each other number to a
-`float` of 64 bits. Send a number that must keep all its digits as a string.
+How the server keeps a number in a `json` value depends on its build. The version number does not tell, because two
+builds with the number 0.2.0 differ. To find out, save the number `1.50` in a `json` value and read it:
+
+- `1.50` comes back: the server keeps the text of each number. It can have 1,000 digits, with those of the exponent, and
+  an exponent from -400 to 400. The server refuses other numbers, and those above the largest `float` of 64 bits. It
+  still rounds a number in a default value of a field, and one in a file that you import.
+- `1.5` comes back: the server keeps whole numbers from -2^63 to 2^64 - 1. It rounds each other number to a `float` of
+  64 bits.
+
+With each server, a string keeps all its digits. The client reads and sends each number of the first list item. For one
+with an exponent outside -400 to 400, or with more than 1,010 characters, a read fails with
+`LobsterException.Protocol`, and a write with `LobsterException.Request` before it is sent.
 
 ## Change a record
 

@@ -26,8 +26,16 @@ final class JsonReader {
     static final int MAX_ANSWER_DEPTH = 127 + 4;
     /** The names of an object must be in memory to find two equal ones. The server permits 2,000. */
     private static final int MAX_NAMES = 10_000;
-    /** The largest float has 309 digits. */
-    private static final int MAX_NUMBER = 400;
+    /**
+     * The most characters of a number. In a value of the type json, the server permits 1,000 digits, with the ones of
+     * the exponent. A sign, a point, an E and the sign of the exponent come to them. A float is shorter.
+     */
+    private static final int MAX_NUMBER = 1_010;
+    /**
+     * The server permits an exponent from -400 to 400 in a value of the type json. A program can need much memory for
+     * a number with a larger one.
+     */
+    private static final int MAX_EXPONENT = 400;
 
     /** The text is not the JSON that the caller expects. It never tells why, because that can show data. */
     static final class Wrong extends RuntimeException {
@@ -237,12 +245,25 @@ final class JsonReader {
         if (peek('e') || peek('E')) {
             at++;
             at += peek('+') || peek('-') ? 1 : 0;
-            digits();
+            exponent();
         }
         if (at - start > MAX_NUMBER) {
             throw new Wrong();
         }
         return new String(text, start, at - start, StandardCharsets.ISO_8859_1);
+    }
+
+    private void exponent() {
+        int start = at;
+        digits();
+        int value = 0;
+        for (int i = start; i < at; i++) {
+            value = value * 10 + text[i] - '0';
+            // Inside the loop, so the value never overflows.
+            if (value > MAX_EXPONENT) {
+                throw new Wrong();
+            }
+        }
     }
 
     private boolean peek(char wanted) {
