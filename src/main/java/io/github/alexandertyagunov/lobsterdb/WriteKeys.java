@@ -100,6 +100,9 @@ final class WriteKeys {
             }
             Failure failure = (Failure) outcome;
             LobsterException error = failure.error();
+            if (error instanceof LobsterException.SavedAnswerUnavailable) {
+                throw error; // This is as clear as a 200, also after an open write.
+            }
             if (open == null && error instanceof LobsterException.UnknownOutcome) {
                 open = error;
             }

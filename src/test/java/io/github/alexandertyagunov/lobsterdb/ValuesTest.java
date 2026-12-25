@@ -219,9 +219,10 @@ final class ValuesTest {
                 }
             }
             byte[] body = text.toString().getBytes(StandardCharsets.ISO_8859_1);
+            Answers.Asked asked = new Answers.Asked(5, true, true);
             for (Runnable reader : List.<Runnable>of(() -> Answers.result(body, ""),
-                    () -> Answers.dryRun(body, true, ""), () -> Answers.history(body, "a", false, ""),
-                    () -> Answers.written(body, 5, true, false, ""), () -> Answers.info(body, ""),
+                    () -> Answers.dryRun(body, asked, ""), () -> Answers.history(body, "a", false, ""),
+                    () -> Answers.written(body, asked, false, ""), () -> Answers.info(body, ""),
                     () -> Answers.keyLife(body))) {
                 try {
                     reader.run();

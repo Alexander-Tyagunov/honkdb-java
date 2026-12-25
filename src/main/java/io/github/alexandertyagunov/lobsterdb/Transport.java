@@ -50,10 +50,12 @@ final class Transport implements AutoCloseable {
     static final Set<String> KNOWN_CODES = Set.of(
             "backup_running", "broken_link", "busy", "check_failed", "cursor_expired", "disk_full", "forbidden",
             "id_exists", "invalid_input", "invalid_query", "invalid_request", "invalid_value", "key_reused",
-            "method_not_allowed", "no_backup_dir", "not_allowed", "not_found", "not_unique", "query_timeout",
-            "query_too_large", "rate_limited", "record_changed", "record_not_found", "request_timeout",
-            "request_too_large", "required", "result_too_large", "roles_can_use", "unauthorized", "unknown_name",
-            "write_too_large", "wrong_host");
+            "method_not_allowed", "name_retired", "no_backup_dir", "not_allowed", "not_found", "not_unique",
+            "owner_only", "query_timeout", "query_too_large", "rate_limited", "record_changed", "record_not_found",
+            "request_timeout", "request_too_large", "required", "result_too_large", "roles_can_use", "same_name",
+            "too_many_renames", "unauthorized", "unknown_name", "write_too_large", "wrong_host");
+    /** It is not in the list, because the write is saved. It counts only for a write with a key. */
+    static final String SAVED_CODE = "saved_answer_unavailable";
 
     /**
      * One request, and what the client can do when it fails.
@@ -206,7 +208,7 @@ final class Transport implements AutoCloseable {
             }
             // From here, the server can have a part of the request.
             watch.isSent = true;
-            return guarded(call, () -> exchange(call, watch, wire, head, check));
+            return guarded(call, () -> exchange(call, key, watch, wire, head, check));
         } finally {
             connections.give(wire, watch);
         }
@@ -247,7 +249,7 @@ final class Transport implements AutoCloseable {
                 Facts.of(operation), "the client failed with the answer: " + error.getClass().getName());
     }
 
-    private Outcome exchange(Call call, Watch watch, Wire wire, byte[] head, String check) {
+    private Outcome exchange(Call call, String key, Watch watch, Wire wire, byte[] head, String check) {
         IOException broken = null;
         try {
             wire.send(head, call.body);
@@ -267,7 +269,7 @@ final class Transport implements AutoCloseable {
             return sent(call, new Failure(LobsterException.wrongCheck(call.operation), ON_NEW_CONNECTION));
         }
         if (answer.status() != 200) {
-            return refused(call, wire, answer);
+            return refused(call, key, wire, answer);
         }
         if (broken != null) {
             return last(call, sent(call, lost(call, watch, broken)));
@@ -370,7 +372,7 @@ final class Transport implements AutoCloseable {
     }
 
     /** The error for a status other than 200. */
-    private static Failure refused(Call call, Wire wire, Head head) {
+    private static Failure refused(Call call, String key, Wire wire, Head head) {
         int status = head.status();
         Facts facts = new Facts(call.operation, status, "", "", ServerText.NONE);
         // Below 400 there is no error in the body. After 101, the body is the connection itself, without an end.
@@ -390,6 +392,9 @@ final class Transport implements AutoCloseable {
         // Only an answer of the API with a known code tells that a write saved nothing. A proxy can send each of
         // these after it passed the request on.
         String code = facts.code();
+        if (!key.isEmpty() && status == 409 && code.equals(SAVED_CODE)) {
+            return new Failure(new LobsterException.SavedAnswerUnavailable(facts), NEVER);
+        }
         boolean isKnown = KNOWN_CODES.contains(code);
         boolean savedNothing = isKnown && (status < 500 || status == 503 || status == 507);
         boolean isLater = !call.isRead && !isKnown && !code.equals("internal");

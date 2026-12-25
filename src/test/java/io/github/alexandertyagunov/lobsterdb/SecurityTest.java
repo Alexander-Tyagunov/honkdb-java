@@ -28,6 +28,7 @@ import io.github.alexandertyagunov.lobsterdb.Types.NewFile;
 import io.github.alexandertyagunov.lobsterdb.Types.Param;
 import io.github.alexandertyagunov.lobsterdb.Types.Query;
 import io.github.alexandertyagunov.lobsterdb.Types.RecordChange;
+import io.github.alexandertyagunov.lobsterdb.Types.Renamed;
 import io.github.alexandertyagunov.lobsterdb.Types.Result;
 import io.github.alexandertyagunov.lobsterdb.Types.State;
 import io.github.alexandertyagunov.lobsterdb.Types.Stats;
@@ -199,16 +200,21 @@ final class SecurityTest {
         State state = new State(record, false);
         RecordChange change = new RecordChange(VALUE, OptionalLong.of(1), state, state);
         Defaults defaults = new Defaults(VALUE, 1, record);
-        HistoryEntry entry = new HistoryEntry(1, Instant.EPOCH, VALUE, VALUE, 0, 1, false, state, state);
+        HistoryEntry entry = new HistoryEntry(1, Instant.EPOCH, VALUE, VALUE, 0, 1, false,
+                Optional.of(List.of(VALUE)), state, state);
+        Renamed renamed = new Renamed(VALUE, Optional.of(VALUE), VALUE, 1, 1, Optional.of(List.of(VALUE)),
+                Optional.of(List.of(VALUE)));
         Stats stats = new Stats(VALUE, 1, 1, false, Duration.ZERO);
         byte[] bytes = VALUE.getBytes(StandardCharsets.UTF_8);
-        return List.of(json, state, change, defaults, entry, stats, INSERT.get(0), Param.choice(VALUE),
+        return List.of(json, state, change, defaults, entry, stats, renamed, INSERT.get(0), Param.choice(VALUE),
                 Param.link(VALUE, 1), new Query(VALUE, record, 0, VALUE), new Appointment(LocalDateTime.MIN, VALUE),
                 new Result(List.of(VALUE), List.of(VALUE), List.of(List.of(VALUE)), stats, ID),
                 new WriteResult(List.of(OptionalLong.of(1)), 1, List.of(defaults), false, json,
-                        Optional.of(List.of()), Optional.of(List.of()), Map.of("new", json), true, ID),
+                        Optional.of(List.of()), Optional.of(List.of()), Optional.of(List.of(renamed)),
+                        Optional.of(true), Optional.of(VALUE), Map.of("new", json), true, ID),
                 new DryRunResult(List.of(change), 0, json, Optional.of(List.of()), Optional.of(List.of()),
-                        Map.of("new", json), ID),
+                        Optional.of(List.of(renamed)), Optional.of(List.of(VALUE)), Optional.of(VALUE),
+                        Optional.of(VALUE), Optional.of(VALUE), true, Map.of("new", json), ID),
                 new History(List.of(entry), List.of(change), 0, ID), new NewFile(VALUE, VALUE, bytes),
                 // No object shows a hash, which is as private as the file.
                 new StoredFile(VALUE, bytes, Optional.of(VALUE), ID),
@@ -247,6 +253,7 @@ final class SecurityTest {
                 Builder.build Builder.connectTimeout Builder.reuseConnections Builder.rootCertificates
                 Builder.timeout Builder.toString Builder.writeKeys
                 Change.addFields Change.delete Change.expecting Change.filling Change.insert Change.operation
+                Change.renameCollection Change.renameField Change.reuseNames
                 Change.rolesCanUse Change.toString Change.undo Change.update
                 Client.backup Client.builder Client.close Client.describe Client.downloadFile Client.dryRun
                 Client.edit Client.health Client.history Client.info Client.query Client.ready Client.toString
@@ -370,7 +377,7 @@ final class SecurityTest {
                 src/test/java/FakeServer.java
                 src/test/java/HttpTest.java src/test/java/IdsTest.java src/test/java/LimitsTest.java
                 src/test/java/NamesTest.java
-                src/test/java/ProcessTest.java src/test/java/SecurityTest.java
+                src/test/java/ProcessTest.java src/test/java/RenameTest.java src/test/java/SecurityTest.java
                 src/test/java/ServerTest.java src/test/java/StackTest.java src/test/java/Tests.java
                 src/test/java/TlsTest.java
                 src/test/java/ValuesTest.java src/test/java/WaitingTest.java""".split("\\s+"))), new TreeSet<>(files));

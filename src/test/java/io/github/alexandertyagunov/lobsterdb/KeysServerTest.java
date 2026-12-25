@@ -30,7 +30,7 @@ final class KeysServerTest {
     private KeysServerTest() {}
 
     /** Passes requests on to a server, and can lose the answer to a write after the server saved it. */
-    private static final class LosingProxy implements AutoCloseable {
+    static final class LosingProxy implements AutoCloseable {
         final AtomicInteger writes = new AtomicInteger();
         final AtomicInteger replayed = new AtomicInteger();
         private final RealServer server;

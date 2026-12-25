@@ -175,6 +175,21 @@ final class Values {
         return hasNull[0];
     }
 
+    /** True for a list with at least one name, and no other value. It is for names to use again. */
+    static boolean hasNames(Object value) {
+        if (!(value instanceof Json json)) {
+            return value instanceof List<?> list && !list.isEmpty()
+                    && list.stream().allMatch(name -> name instanceof String text && !text.isBlank());
+        }
+        try {
+            byte[] bytes = utf8(json.text());
+            return bytes != null && hasNames(JsonReader.read(bytes, JsonReader.MAX_REQUEST_DEPTH,
+                    in -> in.array(Integer.MAX_VALUE, JsonReader::string)));
+        } catch (Wrong e) {
+            return false;
+        }
+    }
+
     private static boolean isNull(Object value) {
         return value == null || value instanceof Json json && json.text().strip().equals("null");
     }

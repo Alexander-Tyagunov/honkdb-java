@@ -72,6 +72,15 @@ final class ContractTest {
                 new Outcome(408, Marks.BOTH, "request_timeout", timeout, timeout),
                 new Outcome(409, Marks.BOTH, "not_unique", request, request),
                 new Outcome(409, Marks.BOTH, "key_reused", request, request),
+                new Outcome(400, Marks.BOTH, "same_name", request, request),
+                new Outcome(403, Marks.BOTH, "owner_only", auth, auth),
+                new Outcome(409, Marks.BOTH, "name_retired", request, request),
+                new Outcome(422, Marks.BOTH, "too_many_renames", request, request),
+                // No try had a key.
+                new Outcome(409, Marks.BOTH, "saved_answer_unavailable", unknown, request),
+                new Outcome(400, Marks.BOTH, "internal", unknown, request),
+                new Outcome(503, Marks.BOTH, "internal", unknown, busy),
+                new Outcome(507, Marks.BOTH, "internal", unknown, server),
                 new Outcome(400, Marks.BOTH, "some_later_code", unknown, request),
                 new Outcome(403, Marks.BOTH, "some_later_code", unknown, auth),
                 new Outcome(408, Marks.BOTH, "some_later_code", unknown, timeout),
@@ -237,7 +246,8 @@ final class ContractTest {
                     + ",\"collection\":\"orders\",\"id\":\"9\"}],\"defaults_complete\":false," + TYPES + "}");
             equal("write",
                     new WriteResult(List.of(OptionalLong.of(9)), 41, List.of(new Defaults("orders", 9, want)), true,
-                            null, Optional.of(List.of()), Optional.of(List.of()), Map.of(), false, ID),
+                            null, Optional.of(List.of()), Optional.of(List.of()), Optional.of(List.of()),
+                            Optional.of(false), Optional.empty(), Map.of(), false, ID),
                     client.write(INSERT));
 
             List<RecordChange> changes = List.of(
@@ -249,21 +259,25 @@ final class ContractTest {
             answer.set("{\"committed\":false,\"dry_run\":true,\"more\":2,\"records\":" + records + "," + TYPES + "}");
             equal("dry run",
                     new DryRunResult(
-                            changes, 2, null, Optional.of(List.of()), Optional.of(List.of()), Map.of(), ID),
+                            changes, 2, null, Optional.of(List.of()), Optional.of(List.of()), Optional.of(List.of()),
+                            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), false, Map.of(),
+                            ID),
                     client.dryRun(INSERT));
 
             String entry = "\"change\":41,\"at\":\"2026-12-24T04:33:42.5Z\",\"by\":\"web\","
                     + "\"reason\":\"r\",\"records\":1";
             Instant at = Instant.parse("2026-12-24T04:33:42.5Z");
             answer.set("{\"more\":2," + entry + ",\"states\":" + records + "," + TYPES + "}");
-            HistoryEntry first = new HistoryEntry(41, at, "web", "r", 0, 1, false, State.NONE, State.NONE);
+            HistoryEntry first = new HistoryEntry(41, at, "web", "r", 0, 1, false, Optional.empty(), State.NONE,
+                    State.NONE);
             equal("history of a change", new History(List.of(first), changes, 2, ID),
                     client.history(HistoryRequest.ofChange(41)));
 
             answer.set("{\"more\":0,\"changes\":[{" + entry + ",\"undoes\":40,\"before\":null,\"after\":" + record
                     + "}]," + TYPES + "}");
             HistoryEntry second =
-                    new HistoryEntry(41, at, "web", "r", 40, 1, false, State.NONE, new State(want, false));
+                    new HistoryEntry(41, at, "web", "r", 40, 1, false, Optional.empty(), State.NONE,
+                            new State(want, false));
             equal("history of a record", new History(List.of(second), List.of(), 0, ID),
                     client.history(HistoryRequest.ofRecord("orders", 9)));
 

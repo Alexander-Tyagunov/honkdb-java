@@ -336,4 +336,17 @@ public abstract sealed class LobsterException extends RuntimeException {
             super(facts, reason);
         }
     }
+
+    /**
+     * An earlier try of this call saved the write, but the server cannot show its answer any more, for example because
+     * the token has fewer rights now. Do not send the write again. This is not a {@link Request} or an
+     * {@link UnknownOutcome}. It comes only with {@link Client.Builder#writeKeys}.
+     */
+    public static final class SavedAnswerUnavailable extends LobsterException {
+        private static final long serialVersionUID = 1;
+
+        SavedAnswerUnavailable(Facts facts) {
+            super(facts, "the write is saved, but its answer cannot be shown. Do not send it again");
+        }
+    }
 }

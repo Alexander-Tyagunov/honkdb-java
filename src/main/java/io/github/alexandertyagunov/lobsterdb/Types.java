@@ -198,6 +198,11 @@ public final class Types {
         static final String ADD_FIELDS = "add_fields";
         static final String WRONG_FILL = "the values of filling need at least one field, and no null. Without values, "
                 + "leave it out";
+        static final String RENAME_FIELD = "rename_field";
+        static final String RENAME_COLLECTION = "rename_collection";
+        static final String REUSE_NAMES = "reuse_names";
+        static final String NO_NAMES = "a list of names to use again needs at least one name. Without one, "
+                + "leave it out";
 
         final String operation;
         final Map<String, ?> members;
@@ -236,9 +241,7 @@ public final class Types {
             if (values == null || values.isEmpty()) {
                 throw LobsterException.refuse("expecting needs at least one value");
             }
-            Map<String, Object> all = new LinkedHashMap<>(members);
-            all.put("expected", copy(values));
-            return new Change(operation, all);
+            return with("expected", copy(values));
         }
 
         /**
@@ -279,9 +282,42 @@ public final class Types {
             if (!operation.equals(ADD_FIELDS)) {
                 throw LobsterException.refuse("only addFields can have filling or rolesCanUse");
             }
+            return with(member, value);
+        }
+
+        private Change with(String member, Object value) {
             Map<String, Object> all = new LinkedHashMap<>(members);
             all.put(member, value);
             return new Change(operation, all);
+        }
+
+        /**
+         * Gives a stored or computed field another name. Queries, imports and programs that use the old name fail
+         * afterwards, so call {@link Client#dryRun} with the change first. After the first rename in a database,
+         * earlier versions of LobsterDB cannot open it. {@link #undo} does not take a rename back: send a second one.
+         */
+        public static Change renameField(String collection, String field, String to) {
+            return new Change(RENAME_FIELD, Map.of("collection", collection, "field", field, "to", to));
+        }
+
+        /** Gives a collection another name. The rest is as in {@link #renameField}. */
+        public static Change renameCollection(String collection, String to) {
+            return new Change(RENAME_COLLECTION, Map.of("collection", collection, "to", to));
+        }
+
+        /**
+         * Returns this change with old names that it can use again. It is for {@link #renameField},
+         * {@link #renameCollection}, {@link #addFields}, and for "create_collection" and "set_computed" in an
+         * {@link #operation}. It needs a token with the role admin. A program that still uses such a name then reads
+         * and writes other data, so the owner of the database decides. The client never sets this itself.
+         *
+         * @param names at least one
+         */
+        public Change reuseNames(List<String> names) {
+            if (!Values.hasNames(names)) {
+                throw LobsterException.refuse(NO_NAMES);
+            }
+            return with(REUSE_NAMES, List.copyOf(names));
         }
 
         /** Takes back an earlier change. */
@@ -328,6 +364,12 @@ public final class Types {
      * @param addedFields the fields that {@link Change#addFields} added. Empty means that the answer does not have
      *     them, such as a repeated one. The fields are saved then too
      * @param secondLinks warnings about links. It is empty when addedFields is
+     * @param renamed the new names of {@link Change#renameField} and {@link Change#renameCollection}. Empty means that
+     *     the answer to them does not have it, or that the answer is a repeated one. The new names are saved then too
+     * @param schemaKept true after an {@link Change#undo} of a change that also changed the schema: the records have
+     *     their earlier values, and the schema stays as it is. It is empty in a repeated answer, which does not tell it
+     * @param note after the operations "purge" and "remove_history", a text for the person who erases data, with the
+     *     next steps: old copies and backups still have the data
      * @param other the members of the answer that this version does not read, by name
      * @param replayed true when an earlier try of this call saved the changes, and its answer was lost. Then defaults
      *     is empty and triggers is null, also when the server added values or ran triggers. See
@@ -336,8 +378,9 @@ public final class Types {
      */
     public record WriteResult(
             List<OptionalLong> insertedIds, long change, List<Defaults> defaults, boolean areDefaultsCut, Json triggers,
-            Optional<List<AddedField>> addedFields, Optional<List<SecondLink>> secondLinks, Map<String, Json> other,
-            boolean replayed, String requestId) {
+            Optional<List<AddedField>> addedFields, Optional<List<SecondLink>> secondLinks,
+            Optional<List<Renamed>> renamed, Optional<Boolean> schemaKept, Optional<String> note,
+            Map<String, Json> other, boolean replayed, String requestId) {
         @Override
         public String toString() {
             return "WriteResult(change " + change + ", " + insertedIds.size() + " new records)";
@@ -360,12 +403,22 @@ public final class Types {
      * @param addedFields the fields that {@link Change#addFields} would add. Empty means that the answer does not have
      *     them. It does not mean that no role of the database would see them
      * @param secondLinks warnings about links. It is empty when addedFields is
+     * @param renamed the new names of {@link Change#renameField} and {@link Change#renameCollection}. Empty means that
+     *     the answer to them does not have it
+     * @param rolesChanged the roles of the database that can show something else after the change. Empty means that the
+     *     server did not tell it: there are none, or the token does not have the role admin
+     * @param outside a text for the person who renames: what keeps the old name
+     * @param olderVersions a text for a person: earlier versions of LobsterDB cannot open the database afterwards
+     * @param reuseRisk a text for a person: the risk of {@link Change#reuseNames}
+     * @param schemaKept as in {@link WriteResult}, but always told
      * @param other the members of the answer that this version does not read, by name
      * @param requestId finds the call in the log of the server
      */
     public record DryRunResult(
             List<RecordChange> records, long more, Json triggers, Optional<List<AddedField>> addedFields,
-            Optional<List<SecondLink>> secondLinks, Map<String, Json> other, String requestId) {
+            Optional<List<SecondLink>> secondLinks, Optional<List<Renamed>> renamed,
+            Optional<List<String>> rolesChanged, Optional<String> outside, Optional<String> olderVersions,
+            Optional<String> reuseRisk, boolean schemaKept, Map<String, Json> other, String requestId) {
         @Override
         public String toString() {
             return "DryRunResult(" + records.size() + " records, " + more + " more)";
@@ -418,12 +471,33 @@ public final class Types {
     }
 
     /**
+     * A field or a collection that a write renamed, or would rename.
+     *
+     * @param collection the name before the change
+     * @param field the name before the change. It is empty when the collection has the new name
+     * @param to the new name
+     * @param rulesChanged the number of saved rules and unique groups with a new text
+     * @param linksChanged the number of link fields with the new name of their target
+     * @param rules the names of these rules and groups. Only a token with the role admin gets them
+     * @param rolesNotChanged the names of the roles that do not work and keep their text. The server does not tell when
+     *     there are none, and only a token with the role admin gets them
+     */
+    public record Renamed(
+            String collection, Optional<String> field, String to, long rulesChanged, long linksChanged,
+            Optional<List<String>> rules, Optional<List<String>> rolesNotChanged) {
+        @Override
+        public String toString() {
+            return "Renamed(" + rulesChanged + " rules, " + linksChanged + " links)";
+        }
+    }
+
+    /**
      * What the server tells about itself.
      *
      * @param version such as "0.2.0"
-     * @param schemaChanges the operations of a write that change the fields of a collection, such as "add_fields". It
-     *     is empty for a server without them. A later server can have names that this version of the client does not
-     *     know
+     * @param schemaChanges the operations of a write that change the fields or the name of a collection, such as
+     *     "add_fields". It is empty for a server without them. A later server can have names that this version of the
+     *     client does not know
      * @param keyLife how long the server keeps the key of a write, see {@link Client.Builder#writeKeys}. It is 0 when
      *     the server keeps none
      * @param requestId finds the call in the log of the server
@@ -511,12 +585,14 @@ public final class Types {
      * @param undoes the change that this one takes back, or 0
      * @param records the number of records that changed
      * @param isSchema true when the change is one of the structure
+     * @param renamed a text for each new name in the change, such as "renamed customers.phone to customers.mobile".
+     *     Only a token with the role admin gets it
      * @param before the record before, only in the changes of one record
      * @param after the record after, only in the changes of one record
      */
     public record HistoryEntry(
             long change, Instant at, String by, String reason, long undoes, long records, boolean isSchema,
-            State before, State after) {
+            Optional<List<String>> renamed, State before, State after) {
         @Override
         public String toString() {
             return "HistoryEntry(" + change + ")";

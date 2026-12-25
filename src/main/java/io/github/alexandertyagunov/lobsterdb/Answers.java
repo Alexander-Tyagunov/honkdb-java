@@ -3,12 +3,14 @@ package io.github.alexandertyagunov.lobsterdb;
 import io.github.alexandertyagunov.lobsterdb.JsonReader.Wrong;
 import io.github.alexandertyagunov.lobsterdb.Types.AddedField;
 import io.github.alexandertyagunov.lobsterdb.Types.Backup;
+import io.github.alexandertyagunov.lobsterdb.Types.Change;
 import io.github.alexandertyagunov.lobsterdb.Types.Defaults;
 import io.github.alexandertyagunov.lobsterdb.Types.DryRunResult;
 import io.github.alexandertyagunov.lobsterdb.Types.History;
 import io.github.alexandertyagunov.lobsterdb.Types.HistoryEntry;
 import io.github.alexandertyagunov.lobsterdb.Types.Json;
 import io.github.alexandertyagunov.lobsterdb.Types.RecordChange;
+import io.github.alexandertyagunov.lobsterdb.Types.Renamed;
 import io.github.alexandertyagunov.lobsterdb.Types.Result;
 import io.github.alexandertyagunov.lobsterdb.Types.RoleAccess;
 import io.github.alexandertyagunov.lobsterdb.Types.SecondLink;
@@ -21,6 +23,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,10 +47,22 @@ final class Answers {
     static final Set<String> NAMES = Set.of(
             "added_fields", "after", "at", "before", "by", "change", "changes", "code", "collection", "columns",
             "committed", "defaults", "defaults_complete", "dry_run", "elapsed_us", "end", "error", "field", "file",
-            "filled", "hint", "id", "idempotency", "inserted_ids", "message", "more", "name", "plan", "position",
-            "reason", "record", "records", "rows", "scanned", "schema", "schema_changes", "second_links", "seconds",
-            "sha256", "size", "start", "states", "stats", "target", "triggers", "truncated", "type", "types",
-            "undoes", "use", "version", "visible_to_roles", "writable_by_roles");
+            "filled", "hint", "id", "idempotency", "inserted_ids", "links_changed", "message", "more", "name",
+            "note", "older_versions", "outside", "plan", "position", "reason", "record", "records", "renamed",
+            "reuse_risk", "roles_changed", "roles_not_changed", "rows", "rules", "rules_changed", "scanned", "schema",
+            "schema_changes", "schema_kept", "second_links", "seconds", "sha256", "size", "start", "states", "stats",
+            "target", "to", "triggers", "truncated", "type", "types", "undoes", "use", "version", "visible_to_roles",
+            "writable_by_roles");
+
+    /** What the reader must know about the changes of a request. */
+    record Asked(int changes, boolean addsFields, boolean renames) {
+        static Asked by(List<Change> changes) {
+            Set<String> operations = new HashSet<>();
+            changes.forEach(change -> operations.add(change.operation));
+            return new Asked(changes.size(), operations.contains(Change.ADD_FIELDS),
+                    operations.contains(Change.RENAME_FIELD) || operations.contains(Change.RENAME_COLLECTION));
+        }
+    }
 
     private Answers() {}
 
@@ -158,11 +173,9 @@ final class Answers {
     /**
      * Reads the answer to a write.
      *
-     * @param addsFields one of the changes is an add_fields
      * @param isReplayed the server repeats the answer to an earlier write with the same key
      */
-    static WriteResult written(
-            byte[] body, int changes, boolean addsFields, boolean isReplayed, String requestId) {
+    static WriteResult written(byte[] body, Asked asked, boolean isReplayed, String requestId) {
         var read = new Object() {
             boolean isCommitted;
             List<OptionalLong> ids;
@@ -173,12 +186,15 @@ final class Answers {
             Json triggers;
             List<AddedField> fields;
             List<SecondLink> links;
+            List<Renamed> renamed;
+            boolean isSchemaKept;
+            String note = "";
             final Map<String, Json> other = new LinkedHashMap<>();
         };
         object(body, in -> name -> {
             switch (name) {
                 case "committed" -> read.isCommitted = in.bool();
-                case "inserted_ids" -> read.ids = in.array(changes, one -> newId(one, isReplayed));
+                case "inserted_ids" -> read.ids = in.array(asked.changes, one -> newId(one, isReplayed));
                 case "change" -> read.change = in.count();
                 case "types" -> read.records.types(in);
                 case "defaults" -> read.defaults = in.later();
@@ -186,6 +202,9 @@ final class Answers {
                 case "triggers" -> read.triggers = in.json();
                 case "added_fields" -> read.fields = read.records.list(in, read.records::addedField);
                 case "second_links" -> read.links = read.records.list(in, Answers::secondLink);
+                case "renamed" -> read.renamed = read.records.list(in, read.records::renamed);
+                case "schema_kept" -> read.isSchemaKept = in.bool();
+                case "note" -> read.note = in.string();
                 default -> read.other.put(name, in.json());
             }
         });
@@ -193,11 +212,13 @@ final class Answers {
             throw new Wrong();
         }
         List<Defaults> defaults =
-                read.defaults == null ? List.of() : read.defaults.array(changes, read.records::defaults);
-        boolean isTold = areFieldsTold(addsFields, read.fields);
+                read.defaults == null ? List.of() : read.defaults.array(asked.changes, read.records::defaults);
+        boolean isTold = areFieldsTold(asked, read.fields);
         return new WriteResult(
                 needed(read.ids), read.change, defaults, !read.isComplete, read.triggers,
                 told(isTold, read.fields), told(isTold, read.links),
+                told(read.renamed != null || !asked.renames && !isReplayed, read.renamed),
+                read.isSchemaKept || !isReplayed ? Optional.of(read.isSchemaKept) : Optional.empty(), sent(read.note),
                 Collections.unmodifiableMap(read.other), isReplayed, requestId);
     }
 
@@ -205,13 +226,17 @@ final class Answers {
      * After an add_fields, an answer without added_fields tells nothing about the new fields. So it does not tell
      * either that there are no second links.
      */
-    private static boolean areFieldsTold(boolean addsFields, List<AddedField> fields) {
-        return !addsFields || fields != null;
+    private static boolean areFieldsTold(Asked asked, List<AddedField> fields) {
+        return !asked.addsFields || fields != null;
     }
 
     /** Returns a list of an answer. The server leaves out an empty one. */
     private static <T> Optional<List<T>> told(boolean isTold, List<T> list) {
         return isTold ? Optional.of(list == null ? List.of() : list) : Optional.empty();
+    }
+
+    private static Optional<String> sent(String text) {
+        return text.isEmpty() ? Optional.empty() : Optional.of(text);
     }
 
     /**
@@ -303,7 +328,8 @@ final class Answers {
             switch (name) {
                 case "committed" -> is[0] = in.bool();
                 case "dry_run" -> is[1] = in.bool();
-                case "types", "records", "triggers", "added_fields", "second_links" -> in.pass();
+                case "types", "records", "triggers", "added_fields", "second_links", "renamed", "roles_changed" ->
+                        in.pass();
                 case "more" -> {
                     if (!in.isNull()) {
                         JsonReader.integer(in.number());
@@ -315,7 +341,7 @@ final class Answers {
         return !is[0] && is[1];
     }
 
-    static DryRunResult dryRun(byte[] body, boolean addsFields, String requestId) {
+    static DryRunResult dryRun(byte[] body, Asked asked, String requestId) {
         var read = new Object() {
             final Records records = new Records();
             JsonReader changes;
@@ -323,6 +349,12 @@ final class Answers {
             Json triggers;
             List<AddedField> fields;
             List<SecondLink> links;
+            List<Renamed> renamed;
+            List<String> roles;
+            String outside = "";
+            String olderVersions = "";
+            String reuseRisk = "";
+            boolean isSchemaKept;
             final Map<String, Json> other = new LinkedHashMap<>();
         };
         object(body, in -> name -> {
@@ -333,15 +365,23 @@ final class Answers {
                 case "triggers" -> read.triggers = in.json();
                 case "added_fields" -> read.fields = read.records.list(in, read.records::addedField);
                 case "second_links" -> read.links = read.records.list(in, Answers::secondLink);
+                case "renamed" -> read.renamed = read.records.list(in, read.records::renamed);
+                case "roles_changed" -> read.roles = read.records.list(in, JsonReader::string);
+                case "outside" -> read.outside = in.string();
+                case "older_versions" -> read.olderVersions = in.string();
+                case "reuse_risk" -> read.reuseRisk = in.string();
+                case "schema_kept" -> read.isSchemaKept = in.bool();
                 case "committed", "dry_run" -> in.bool();
                 default -> read.other.put(name, in.json());
             }
         });
         List<RecordChange> changes =
                 needed(read.changes).array("records", MAX_ENTRIES, in -> read.records.change(in, true));
-        boolean isTold = areFieldsTold(addsFields, read.fields);
+        boolean isTold = areFieldsTold(asked, read.fields);
         return new DryRunResult(
                 changes, read.more, read.triggers, told(isTold, read.fields), told(isTold, read.links),
+                told(read.renamed != null || !asked.renames, read.renamed), Optional.ofNullable(read.roles),
+                sent(read.outside), sent(read.olderVersions), sent(read.reuseRisk), read.isSchemaKept,
                 Collections.unmodifiableMap(read.other), requestId);
     }
 
@@ -455,6 +495,36 @@ final class Answers {
             return new AddedField(read.collection, read.field, needed(read.filled), read.visible, read.writable);
         }
 
+        Renamed renamed(JsonReader in) {
+            var read = new Object() {
+                String collection = "";
+                Optional<String> field;
+                String to = "";
+                long rules = -1;
+                long links = -1;
+                List<String> names;
+                List<String> notChanged;
+            };
+            in.members(NAMES, name -> {
+                switch (name) {
+                    case "collection" -> read.collection = in.string();
+                    case "field" -> read.field = in.isNull() ? Optional.empty() : Optional.of(in.string());
+                    case "to" -> read.to = in.string();
+                    case "rules_changed" -> read.rules = in.count();
+                    case "links_changed" -> read.links = in.count();
+                    case "rules" -> read.names = list(in, JsonReader::string);
+                    case "roles_not_changed" -> read.notChanged = list(in, JsonReader::string);
+                    default -> in.skip();
+                }
+            });
+            if (read.collection.isEmpty() || read.to.isEmpty() || needed(read.field).equals(Optional.of(""))
+                    || read.rules < 0 || read.links < 0) {
+                throw new Wrong();
+            }
+            return new Renamed(read.collection, read.field, read.to, read.rules, read.links,
+                    Optional.ofNullable(read.names), Optional.ofNullable(read.notChanged));
+        }
+
         /** A list has the names. A token without the role admin gets only true or false. */
         private RoleAccess roles(JsonReader in) {
             if (!in.isArray()) {
@@ -557,6 +627,7 @@ final class Answers {
                 long undoes;
                 long records;
                 boolean isSchema;
+                List<String> renamed;
                 State before = State.NONE;
                 State after = State.NONE;
             };
@@ -569,6 +640,7 @@ final class Answers {
                     case "undoes" -> read.undoes = in.count();
                     case "records" -> read.records = in.count();
                     case "schema" -> read.isSchema = in.bool();
+                    case "renamed" -> read.renamed = list(in, JsonReader::string);
                     case "before" -> read.before = state(in, collection);
                     case "after" -> read.after = state(in, collection);
                     default -> {
@@ -584,7 +656,7 @@ final class Answers {
                 throw new Wrong();
             }
             return new HistoryEntry(read.change, needed(read.at), read.by, read.reason, read.undoes, read.records,
-                    read.isSchema, read.before, read.after);
+                    read.isSchema, Optional.ofNullable(read.renamed), read.before, read.after);
         }
     }
 }
