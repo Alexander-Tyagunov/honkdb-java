@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Reads JSON as RFC 8259 defines it, and makes only plain data. It refuses two equal names in an object, text
@@ -42,14 +43,25 @@ final class JsonReader {
         private static final long serialVersionUID = 1;
 
         private final boolean isRepeatedName;
+        /** What the answer has too many of for this client, or an empty text. */
+        final String things;
+        /** The most of them that the client reads. */
+        final int most;
 
         Wrong() {
-            this(false);
+            this(false, "", 0);
         }
 
-        private Wrong(boolean isRepeatedName) {
+        private Wrong(boolean isRepeatedName, String things, int most) {
             super("not the expected JSON", null, false, false);
             this.isRepeatedName = isRepeatedName;
+            this.things = things;
+            this.most = most;
+        }
+
+        /** The answer goes over a limit of this client. */
+        static Wrong tooMany(String things, int most) {
+            return new Wrong(false, things, most);
         }
     }
 
@@ -145,10 +157,10 @@ final class JsonReader {
             do {
                 String name = string();
                 if (!allowsRepeats && !names.add(name)) {
-                    throw new Wrong(true);
+                    throw new Wrong(true, "", 0);
                 }
                 if (names.size() > MAX_NAMES) {
-                    throw new Wrong();
+                    throw Wrong.tooMany("names in an object", MAX_NAMES);
                 }
                 take(':');
                 member.accept(name);
@@ -185,12 +197,21 @@ final class JsonReader {
         levels++;
     }
 
-    /** Reads an array with at most max items. */
+    /** Reads an array with at most max items, for a number that the answer or the request tells. */
     <T> List<T> array(int max, Function<JsonReader, T> item) {
+        return array(max, item, Wrong::new);
+    }
+
+    /** Reads an array up to a limit of this client. */
+    <T> List<T> array(String things, int most, Function<JsonReader, T> item) {
+        return array(most, item, () -> Wrong.tooMany(things, most));
+    }
+
+    private <T> List<T> array(int max, Function<JsonReader, T> item, Supplier<Wrong> wrong) {
         List<T> items = new ArrayList<>();
         items(() -> {
             if (items.size() == max) {
-                throw new Wrong();
+                throw wrong.get();
             }
             items.add(item.apply(this));
         });

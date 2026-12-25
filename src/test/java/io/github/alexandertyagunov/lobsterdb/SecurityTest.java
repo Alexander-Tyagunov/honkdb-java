@@ -358,7 +358,8 @@ final class SecurityTest {
                 src/main/java/module-info.java src/test/java/CheckTest.java src/test/java/ConnectionTest.java
                 src/test/java/ContractTest.java src/test/java/EditServerTest.java src/test/java/EditTest.java
                 src/test/java/FakeServer.java
-                src/test/java/HttpTest.java src/test/java/IdsTest.java src/test/java/NamesTest.java
+                src/test/java/HttpTest.java src/test/java/IdsTest.java src/test/java/LimitsTest.java
+                src/test/java/NamesTest.java
                 src/test/java/ProcessTest.java src/test/java/SecurityTest.java
                 src/test/java/ServerTest.java src/test/java/StackTest.java src/test/java/Tests.java
                 src/test/java/TlsTest.java

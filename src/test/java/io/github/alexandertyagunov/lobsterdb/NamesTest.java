@@ -66,7 +66,7 @@ final class NamesTest {
         for (int i = 0; i <= 10_000; i++) {
             many.append(",\"n").append(i).append("\":0");
         }
-        List<String> other = List.of(START + STATS + ",\"Rows\":[]}", START + STATS + many + "}",
+        List<String> tooMany = List.of(START + STATS + many + "}",
                 START + STATS + ",\"new\":{" + many.substring(1) + "}}");
         AtomicReference<String> answer = new AtomicReference<>();
         try (FakeServer fake = new FakeServer((request, out) -> write(out, json(answer.get())));
@@ -79,9 +79,11 @@ final class NamesTest {
                 answer.set(text);
                 client.query("a");
             });
-            for (String text : other) {
+            answer.set(START + STATS + ",\"Rows\":[]}");
+            code("", fails(PROTOCOL, "another reason", () -> client.query("a")));
+            for (String text : tooMany) {
                 answer.set(text);
-                code("", fails(PROTOCOL, "another reason", () -> client.query("a")));
+                code("answer_too_large", fails(PROTOCOL, "too many names", () -> client.query("a")));
             }
         }
     }

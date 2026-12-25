@@ -313,9 +313,10 @@ Each error is a `LobsterException`, which no method must declare. Its class tell
 | `Protocol` | the answer is not one of this API, or it is too large |
 | `UnknownOutcome` | a write was sent, and there is no clear answer. **It can be saved** |
 
-- `code()` is the reason for programs, such as `not_unique`. Two codes come only from the client. `repeated_name` is for
-  an answer with an object that has a name two times, because two programs can read it in two ways. `request_check_failed`
-  is for an answer that has no proof that it is for this request, see [Connection](#connection).
+- `code()` is the reason for programs, such as `not_unique`. Three codes come only from the client. `repeated_name` is
+  for an answer with an object that has a name two times, because two programs can read it in two ways.
+  `answer_too_large` is for an answer over a [limit](#limits) of this client. `request_check_failed` is for an answer
+  that has no proof that it is for this request, see [Connection](#connection).
 - `requestId()` finds the call in the log of the server.
 - `position()` is the number of the change. `start()` and `end()` mark the wrong part of the query.
 - The text of an error has no value, no token and no address.
@@ -369,11 +370,19 @@ connection. This is slower.
 | Records that one write reads and writes, counted by the server | 128 MiB |
 | Time in which the server starts the changes of one write | 30 s |
 | Size of a file | 25 MiB |
-| Size of an answer | 17 MiB, with 100,000 rows and 4,000,000 values |
+| Size of an answer | 17 MiB |
+| Rows, columns and values in the answer to a query | 100,000, 10,000 and 4,000,000 |
+| Field values in the answer to a history, a write or a `dryRun`, with the types of the fields | 1,000,000 |
+| Entries of a history, and records of one change or a `dryRun` | 10,000 |
+| Names in one object of an answer, but not in a `json` value | 10,000 |
 | Parameters of a query | 1,000 |
 | Values in the list of a parameter | 10,000 |
 | Lists and objects inside of each other, in a request | 64 levels |
 | Lists and objects inside of each other, in an answer | 131 levels |
+
+The server can send an answer that is over a limit of the client. The client then returns no part of it, and the error
+is `LobsterException.Protocol` with the code `answer_too_large`. Ask for fewer rows, fields or entries. After a write,
+the error is `LobsterException.UnknownOutcome` with the same code, and the changes can be saved.
 
 When a write needs more than 128 MiB or 30 s, the server saves nothing. The error is `LobsterException.Request` with
 the code `write_too_large`. Send fewer changes in one call. A record counts each time that a change reads or writes it,

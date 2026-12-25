@@ -3,6 +3,7 @@ package io.github.alexandertyagunov.lobsterdb;
 import static io.github.alexandertyagunov.lobsterdb.LobsterException.notLobster;
 import static io.github.alexandertyagunov.lobsterdb.LobsterException.refuse;
 import static io.github.alexandertyagunov.lobsterdb.LobsterException.repeatedName;
+import static io.github.alexandertyagunov.lobsterdb.LobsterException.tooLarge;
 
 import io.github.alexandertyagunov.lobsterdb.JsonReader.Wrong;
 import io.github.alexandertyagunov.lobsterdb.LobsterException.Facts;
@@ -26,6 +27,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
@@ -515,12 +517,23 @@ public final class Client implements AutoCloseable {
         try {
             return answer.get();
         } catch (Wrong e) {
-            throw JsonReader.hasRepeatedNames(body) ? repeatedName(Facts.of(operation)) : notLobster(operation);
+            throw wrong(operation, body, e, ". Ask for fewer rows, fields or entries");
         } catch (OutOfMemoryError e) {
             throw e;
         } catch (RuntimeException | Error e) {
             throw Transport.defect(operation, e);
         }
+    }
+
+    /** The error for an answer that the client cannot read. The advice is for an answer over a limit of this client. */
+    private static LobsterException wrong(String operation, byte[] body, Wrong wrong, String advice) {
+        if (JsonReader.hasRepeatedNames(body)) {
+            return repeatedName(Facts.of(operation));
+        } else if (wrong.things.isEmpty()) {
+            return notLobster(operation);
+        }
+        return tooLarge(operation, "the answer has too many " + wrong.things + " for this client (limit "
+                + String.format(Locale.ROOT, "%,d", wrong.most) + ")" + advice);
     }
 
     /** Sends a call that can save something. The inner code makes this error too, when it has the stack for it. */
@@ -535,7 +548,10 @@ public final class Client implements AutoCloseable {
     /** Reads the answer to a call that can have saved something. */
     static <T> T written(String operation, Answer answer, Function<Answer, T> reader) {
         try {
-            return read(operation, answer.body(), () -> reader.apply(answer));
+            return reader.apply(answer);
+        } catch (Wrong e) {
+            // Without advice: to ask for less is wrong after a write.
+            throw wrong(operation, answer.body(), e, "").asUnknownOutcome();
         } catch (OutOfMemoryError e) {
             throw e;
         } catch (LobsterException e) {
