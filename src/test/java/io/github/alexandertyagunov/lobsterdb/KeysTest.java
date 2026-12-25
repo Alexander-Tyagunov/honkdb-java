@@ -301,18 +301,26 @@ final class KeysTest {
     }
 
     /** How far the two clocks move, and if the client then sends the write. */
-    private record Move(String name, long steady, long wall, boolean isSent) {}
+    private record Move(String name, String info, long steady, long wall, boolean isSent) {
+        Move(String name, long steady, long wall, boolean isSent) {
+            this(name, WITH_KEYS, steady, wall, isSent);
+        }
+    }
 
     @Test
     static void sdk13_ClocksBeforeAnotherTry() throws Exception {
-        for (Move move : List.of(new Move("less than half", 1790 * SECOND, 1790 * SECOND, true),
-                new Move("only the steady clock", 1801 * SECOND, 0, false),
-                new Move("only the clock of the computer", 0, 1801 * SECOND, false),
+        for (Move move : List.of(new Move("in the limit of the call", 30 * SECOND, 30 * SECOND, true),
+                new Move("only the steady clock", 41 * SECOND, 0, false),
+                new Move("only the clock of the computer", 0, 41 * SECOND, false),
                 new Move("the clock of the computer went back", 0, -MINUTE, false),
-                new Move("back, and the steady clock went on", MINUTE, -60 * MINUTE, false))) {
+                new Move("back, and the steady clock went on", 30 * SECOND, -60 * MINUTE, false),
+                // The server keeps a key for a shorter time than two calls.
+                new Move("less than half", WITH_KEYS.replace("3600", "70"), 30 * SECOND, 30 * SECOND, true),
+                new Move("more than half, steady clock", WITH_KEYS.replace("3600", "50"), 30 * SECOND, 0, false),
+                new Move("more than half, computer", WITH_KEYS.replace("3600", "50"), 0, 30 * SECOND, false))) {
             for (boolean isInTheWrite : new boolean[] {true, false}) {
                 String name = move.name + (isInTheWrite ? ", in the write" : ", in the later question");
-                try (KeyServer server = new KeyServer(WITH_KEYS, "lost"); Client client = server.client()) {
+                try (KeyServer server = new KeyServer(move.info, "lost"); Client client = server.client()) {
                     TestClock clock = TestClock.in(client);
                     server.onWrite = () -> {
                         if (isInTheWrite && server.writes.size() == 1) {

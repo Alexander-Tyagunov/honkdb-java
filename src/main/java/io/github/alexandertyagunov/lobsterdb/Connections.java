@@ -19,8 +19,6 @@ import java.util.Collection;
 import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
@@ -60,7 +58,8 @@ final class Connections implements AutoCloseable {
     private final long connectLimit;
     private final boolean keepsConnections;
     private final SSLContext tls;
-    private final Semaphore places = new Semaphore(MAX_OPEN);
+    /** One for each open call. A test can count them. */
+    final Semaphore places = new Semaphore(MAX_OPEN);
     private final ReentrantLock lock = new ReentrantLock();
     private final Deque<Wire> idle = new ArrayDeque<>();
     private final ScheduledThreadPoolExecutor timer;
@@ -180,21 +179,34 @@ final class Connections implements AutoCloseable {
 
     /** Takes a connection back after a call. */
     void give(Wire wire, Watch watch) {
-        boolean isKept = watch.release() && keepsConnections && wire.canBeUsedAgain();
+        boolean isKept = false;
+        try {
+            isKept = watch.release() && keepsConnections && wire.canBeUsedAgain() && keep(wire);
+        } catch (OutOfMemoryError e) {
+            throw e;
+        } catch (RuntimeException | Error e) {
+            // The call has its result, and this must not replace it. The connection is closed below.
+        } finally {
+            // A place that does not come back is one less for all later calls.
+            places.release();
+            if (!isKept) {
+                wire.close();
+            }
+        }
+    }
+
+    private boolean keep(Wire wire) {
         lock.lock();
         try {
-            isKept = isKept && !isClosed && idle.size() < MAX_IDLE;
-            if (isKept) {
-                wire.idleSince = System.nanoTime();
-                idle.push(wire);
-                pruneLater();
+            if (isClosed || idle.size() >= MAX_IDLE) {
+                return false;
             }
+            pruneLater();
+            wire.idleSince = System.nanoTime();
+            idle.push(wire);
+            return true;
         } finally {
             lock.unlock();
-            places.release();
-        }
-        if (!isKept) {
-            wire.close();
         }
     }
 
@@ -233,8 +245,8 @@ final class Connections implements AutoCloseable {
     /** The caller has the lock. One task is enough for all connections. */
     private void pruneLater() {
         if (!isPruning) {
-            isPruning = true;
             timer.schedule(this::prune, IDLE_TIME, TimeUnit.NANOSECONDS);
+            isPruning = true;
         }
     }
 
@@ -305,30 +317,30 @@ final class Connections implements AutoCloseable {
 
     /** The lookup of a name has no time limit in Java, so it runs in its own thread. */
     private List<InetAddress> lookup(Watch watch) throws IOException {
-        CompletableFuture<List<InetAddress>> found = new CompletableFuture<>();
+        Pending<List<InetAddress>> found = new Pending<>();
         Thread thread = new Thread(() -> {
             try {
-                found.complete(address.resolve());
-            } catch (IOException | RuntimeException e) {
-                found.completeExceptionally(e);
+                found.end(address.resolve(), null);
+            } catch (IOException | RuntimeException | Error e) {
+                found.end(null, e);
             }
         }, "lobsterdb-lookup");
         thread.setDaemon(true);
         thread.start();
         try {
-            return found.get(watch.left(), TimeUnit.NANOSECONDS);
+            if (found.hasValue(watch.left())) {
+                return found.value();
+            }
         } catch (InterruptedException e) {
             throw interrupted();
         } catch (TimeoutException e) {
             throw new InterruptedIOException();
-        } catch (ExecutionException e) {
-            throw new Failed("the name of the server has no address", true);
         }
+        throw new Failed("the name of the server has no address", true);
     }
 
     private static InterruptedIOException interrupted() {
-        // The caller must still see the interruption.
-        Thread.currentThread().interrupt();
+        Watch.interruptAgain();
         return new InterruptedIOException();
     }
 

@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -44,8 +45,9 @@ import java.util.regex.Pattern;
  * Plain http works only for this computer. An interruption of the thread ends a call, and the thread stays
  * interrupted.
  *
- * <p>Each call throws a {@link LobsterException} when it fails. Only an {@link OutOfMemoryError} passes through as it
- * is. When a write ends with it, the changes can be saved or not.
+ * <p>Each call throws a {@link LobsterException} when it fails. Only an {@link OutOfMemoryError} and a
+ * {@link StackOverflowError} pass through as they are. When a write ends with one of them, the changes can be saved or
+ * not.
  */
 public final class Client implements AutoCloseable {
     static final int MAX_REQUEST = 4 << 20;
@@ -57,6 +59,15 @@ public final class Client implements AutoCloseable {
     private static final Pattern MEDIA_TYPE =
             Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?: *;[ -~]*)?");
     private static final byte[] NOTHING = {};
+    /**
+     * The levels of {@link #useStack}. In the tests, a call needs up to 82 KB of stack, for an error with all levels
+     * that an answer can have, and 28 KB without one. These levels need 105 KB or more.
+     */
+    private static final int STACK_LEVELS = 600;
+    /** The client itself waits at most this many methods deeper than its call. */
+    private static final int PAUSE_LEVELS = 100;
+    /** Only for {@link #needStack}, so that Java cannot leave out its work. */
+    private static volatile long usedStack;
 
     final Transport transport;
     final WriteKeys keys;
@@ -73,6 +84,7 @@ public final class Client implements AutoCloseable {
     }
 
     private Client(Builder from) {
+        needStack();
         Address address = Address.parse(from.address);
         String token = from.token;
         if (token.isEmpty() || token.length() > MAX_TOKEN) {
@@ -84,6 +96,43 @@ public final class Client implements AutoCloseable {
         transport = new Transport(address, token, from.callLimit, from.fileLimit,
                 new Connections(address, from.connectLimit, from.keepsConnections, from.roots));
         keys = new WriteKeys(transport, from.usesWriteKeys);
+    }
+
+    /**
+     * Uses much stack and gives it back. Each call does this first. When the stack of the thread is almost full, the
+     * StackOverflowError comes here, where the call has sent nothing and holds no lock and no connection. Later, it
+     * could hide the result of a write or leave a lock closed for good.
+     */
+    private static void needStack() {
+        usedStack = useStack(STACK_LEVELS, usedStack, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+        // Java 17 has no method that tells this. The name of the group is in the documentation of Thread.
+        if (Thread.currentThread().getThreadGroup().getName().equals("VirtualThreads")) {
+            pause(PAUSE_LEVELS);
+        }
+    }
+
+    /**
+     * Lets a virtual thread wait one time. Java copies its whole stack then, and for this it needs more stack when the
+     * thread is in a deeper recursion. So this can fail long before the stack is full, and it must not fail when the
+     * client waits for an answer.
+     */
+    private static void pause(int levels) {
+        if (levels > 0) {
+            pause(levels - 1);
+        } else {
+            Thread.yield();
+        }
+    }
+
+    /** The parameters are in use after the inner call, so each level needs a place for all of them on the stack. */
+    private static long useStack(int levels, long a, long b, long c, long d, long e, long f, long g, long h,
+            long i, long j, long k, long l, long m, long n, long o, long p) {
+        if (levels == 0) {
+            return a;
+        }
+        long inner = useStack(levels - 1, b + levels, c ^ a, d + b, e ^ c, f + d, g ^ e, h + f, i ^ g,
+                j + h, k ^ i, l + j, m ^ k, n + l, o ^ m, p + n, a ^ o);
+        return inner + (a ^ b) * (c ^ d) + (e ^ f) * (g ^ h) + (i ^ j) * (k ^ l) + (m ^ n) * (o ^ p);
     }
 
     /** Makes a client with other limits or certificates. */
@@ -177,6 +226,7 @@ public final class Client implements AutoCloseable {
     /** Closes the connections that no call uses. A running call ends as usual, and a new one fails. */
     @Override
     public void close() {
+        needStack();
         transport.close();
     }
 
@@ -187,6 +237,7 @@ public final class Client implements AutoCloseable {
 
     /** The collections and their fields as text, for people and agents. */
     public String describe() {
+        needStack();
         Answer answer = transport.send(get("describe", "/v1/describe", Transport.TEXT, MAX_RESPONSE, false));
         return new String(answer.body(), StandardCharsets.UTF_8);
     }
@@ -209,6 +260,7 @@ public final class Client implements AutoCloseable {
 
     /** Sends a query with a limit in nanoseconds. */
     Answer ask(Query query, long limit) {
+        needStack();
         if (query.maxRows() < 0) {
             throw refuse("maxRows must not be negative");
         }
@@ -247,9 +299,9 @@ public final class Client implements AutoCloseable {
      * and the caller gets it as it is.
      *
      * <p>After 5 runs, the error is {@link LobsterException.RecordChanged}, and nothing was saved. This can happen when
-     * many clients change one record. After {@link LobsterException.UnknownOutcome}, the change can be saved, and the
-     * function does not run again. The time limit of a call is for all runs together. It does not stop the function
-     * itself.
+     * many clients change one record. After {@link LobsterException.UnknownOutcome}, the change can be saved, or
+     * nothing was saved. The function does not run again. The time limit of a call is for all runs together. It does
+     * not stop the function itself.
      *
      * @param fields no field of the type file or json, and no computed one. For a computed one, the server refuses the
      *     write, and the function has already run
@@ -259,6 +311,7 @@ public final class Client implements AutoCloseable {
      */
     public <E extends Exception> Optional<WriteResult> edit(
             String collection, long id, List<String> fields, EditFunction<E> change, String reason) throws E {
+        needStack();
         if (change == null) {
             throw refuse("an edit needs a function");
         }
@@ -276,6 +329,7 @@ public final class Client implements AutoCloseable {
      * @param reason a text for the history, or an empty one
      */
     public WriteResult write(List<Change> changes, String reason) {
+        needStack();
         return write(changes, reason, transport.callLimit, keys.clock.get());
     }
 
@@ -289,13 +343,15 @@ public final class Client implements AutoCloseable {
         // The caller can change the list while the call runs.
         List<Change> all = List.copyOf(changes);
         Call call = post("write", "/v1/write", writeRequest(all, reason), false, false);
-        Answer answer = keys.send(call, limit, start);
-        return written("write", answer.body(),
-                () -> Answers.written(answer.body(), all.size(), answer.isReplayed(), answer.requestId()));
+        // Java makes the reader before the write is sent, so an error in this step cannot hide the result.
+        Function<Answer, WriteResult> reader = answer ->
+                Answers.written(answer.body(), all.size(), answer.isReplayed(), answer.requestId());
+        return written("write", sending("write", () -> keys.send(call, limit, start)), reader);
     }
 
     /** Checks the changes and shows what they would do. It saves nothing. */
     public DryRunResult dryRun(List<Change> changes) {
+        needStack();
         Map<String, Object> request = writeRequest(changes, "");
         request.put("dry_run", true);
         Answer answer = transport.send(post("dry run", "/v1/write", request, true, false));
@@ -338,6 +394,7 @@ public final class Client implements AutoCloseable {
 
     /** Shows who changed what. It needs a token with the role write. */
     public History history(HistoryRequest part) {
+        needStack();
         Map<String, Object> request = new LinkedHashMap<>();
         if (!part.collection().isEmpty()) {
             request.put("collection", part.collection());
@@ -363,6 +420,8 @@ public final class Client implements AutoCloseable {
      * @return the number of the change in the history, as {@link WriteResult#change()}
      */
     public long uploadFile(FilePlace place, NewFile file) {
+        needStack();
+        Moment start = keys.clock.get();
         String target = target(place);
         Values.checkFileName(file.name());
         if (file.content().length > MAX_FILE) {
@@ -373,9 +432,11 @@ public final class Client implements AutoCloseable {
         if (type.length() > MAX_TYPE || !MEDIA_TYPE.matcher(type).matches()) {
             throw refuse("the media type is not valid");
         }
-        Answer answer = transport.send(new Call("upload", "PUT", target, file.content(), type,
-                Values.encode(file.name()), Transport.JSON, MAX_RESPONSE, true, false, false, false));
-        return written("upload", answer.body(), () -> Answers.uploaded(answer.body()));
+        Call call = new Call("upload", "PUT", target, file.content(), type,
+                Values.encode(file.name()), Transport.JSON, MAX_RESPONSE, true, false, false, false);
+        Function<Answer, Long> reader = answer -> Answers.uploaded(answer.body());
+        return written("upload",
+                sending("upload", () -> keys.sendOnce(call, transport.limitOf(call), start)), reader);
     }
 
     /**
@@ -383,6 +444,7 @@ public final class Client implements AutoCloseable {
      * the name, which comes from the person who saved the file.
      */
     public StoredFile downloadFile(FilePlace place) {
+        needStack();
         Answer answer = transport.send(get("download", target(place), Transport.BYTES, MAX_FILE, true));
         return read("download", NOTHING, () -> new StoredFile(
                 Values.downloadName(answer.head().one("content-disposition")), answer.body(), answer.requestId()));
@@ -398,13 +460,18 @@ public final class Client implements AutoCloseable {
 
     /** Makes a complete copy on the server. It needs a token with the role admin. */
     public Backup backup() {
-        Answer answer = transport.send(new Call("backup", "POST", "/v1/backup", NOTHING, "", "", Transport.JSON,
-                MAX_RESPONSE, false, false, false, false));
-        return written("backup", answer.body(), () -> Answers.backup(answer.body(), answer.requestId()));
+        needStack();
+        Moment start = keys.clock.get();
+        Call call = new Call("backup", "POST", "/v1/backup", NOTHING, "", "", Transport.JSON,
+                MAX_RESPONSE, false, false, false, false);
+        Function<Answer, Backup> reader = answer -> Answers.backup(answer.body(), answer.requestId());
+        return written("backup",
+                sending("backup", () -> keys.sendOnce(call, transport.limitOf(call), start)), reader);
     }
 
     /** Returns while the server runs, and throws an error when it does not. It does not send the token. */
     public void health() {
+        needStack();
         transport.send(new Call("health", "GET", "/healthz", NOTHING, "", "", Transport.TEXT, 1024, false, true,
                 true, true));
     }
@@ -414,6 +481,7 @@ public final class Client implements AutoCloseable {
      * client does not wait and ask again.
      */
     public boolean ready() {
+        needStack();
         try {
             transport.send(new Call("ready", "GET", Transport.READY, NOTHING, "", "", Transport.TEXT, 1024, false,
                     true, true, true));
@@ -455,12 +523,25 @@ public final class Client implements AutoCloseable {
         }
     }
 
-    /** Reads the answer to a call that can have saved something. */
-    static <T> T written(String operation, byte[] body, Supplier<T> answer) {
+    /** Sends a call that can save something. The inner code makes this error too, when it has the stack for it. */
+    private static Answer sending(String operation, Supplier<Answer> call) {
         try {
-            return read(operation, body, answer);
-        } catch (LobsterException.Protocol e) {
+            return call.get();
+        } catch (StackOverflowError e) {
+            throw Transport.defect(operation, e).asUnknownOutcome();
+        }
+    }
+
+    /** Reads the answer to a call that can have saved something. */
+    static <T> T written(String operation, Answer answer, Function<Answer, T> reader) {
+        try {
+            return read(operation, answer.body(), () -> reader.apply(answer));
+        } catch (OutOfMemoryError e) {
+            throw e;
+        } catch (LobsterException e) {
             throw e.asUnknownOutcome();
+        } catch (RuntimeException | Error e) {
+            throw Transport.defect(operation, e).asUnknownOutcome();
         }
     }
 }

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /** Sends calls to the one server of a client, and tells what an answer or a broken connection means. */
@@ -105,7 +106,12 @@ final class Transport implements AutoCloseable {
 
     /** Sends a call, and sends a read again after an error that can go away. */
     Answer send(Call call) {
-        return send(call, call.isFile ? fileLimit : callLimit);
+        return send(call, limitOf(call));
+    }
+
+    /** The time limit of a call in nanoseconds. */
+    long limitOf(Call call) {
+        return call.isFile ? fileLimit : callLimit;
     }
 
     /** Does the same with another limit in nanoseconds. */
@@ -113,7 +119,7 @@ final class Transport implements AutoCloseable {
         try (Watch watch = connections.watch(limit)) {
             boolean isNew = false;
             for (int attempt = 1; ; attempt++) {
-                Outcome outcome = once(call, "", watch, isNew);
+                Outcome outcome = once(call, "", watch, isNew, () -> false);
                 if (outcome instanceof Answer answer) {
                     return answer;
                 }
@@ -144,19 +150,28 @@ final class Transport implements AutoCloseable {
      * @param key the key of the write, or an empty text
      * @param limit the time in nanoseconds
      * @param isNew no other request used the connection
+     * @param isLate runs before the first byte. When it returns true, nothing is sent
      */
-    Outcome attempt(Call call, String key, long limit, boolean isNew) {
+    Outcome attempt(Call call, String key, long limit, boolean isNew, BooleanSupplier isLate) {
         try (Watch watch = connections.watch(limit)) {
-            return once(call, key, watch, isNew);
+            try {
+                return once(call, key, watch, isNew, isLate);
+            } catch (OutOfMemoryError | LobsterException e) {
+                throw e;
+            } catch (RuntimeException | Error e) {
+                Failure failure = new Failure(defect(call.operation, e), NEVER);
+                return watch.isSent ? sent(call, failure) : failure;
+            }
         } catch (LobsterException e) {
             return new Failure(e, NEVER);
-        } catch (RuntimeException e) {
-            return new Failure(defect(call.operation, e), NEVER);
         }
     }
 
     /** Sends a call one time. */
-    private Outcome once(Call call, String key, Watch watch, boolean isNew) {
+    private Outcome once(Call call, String key, Watch watch, boolean isNew, BooleanSupplier isLate) {
+        if (isLate.getAsBoolean()) {
+            return timeIsOver(call);
+        }
         String check = HexFormat.of().formatHex(randomBytes(16));
         byte[] head = head(call, check, key);
         final Wire wire;
@@ -166,8 +181,23 @@ final class Transport implements AutoCloseable {
             // Nothing was sent, so this is clear also for a write.
             return lost(call, watch, e);
         }
-        // From here, the server can have a part of the request.
-        return guarded(call, () -> exchange(call, watch, wire, head, check));
+        // Nothing can stand between take and this try, so each connection comes back.
+        try {
+            // The computer can sleep while a connection opens.
+            if (isLate.getAsBoolean()) {
+                return timeIsOver(call);
+            }
+            // From here, the server can have a part of the request.
+            watch.isSent = true;
+            return guarded(call, () -> exchange(call, watch, wire, head, check));
+        } finally {
+            connections.give(wire, watch);
+        }
+    }
+
+    private static Failure timeIsOver(Call call) {
+        return new Failure(new LobsterException.Timeout(
+                Facts.of(call.operation), "the time is over, nothing was sent"), NEVER);
     }
 
     byte[] randomBytes(int count) {
@@ -201,40 +231,36 @@ final class Transport implements AutoCloseable {
     }
 
     private Outcome exchange(Call call, Watch watch, Wire wire, byte[] head, String check) {
+        IOException broken = null;
         try {
-            IOException broken = null;
-            try {
-                wire.send(head, call.body);
-            } catch (IOException e) {
-                // A server that refuses a request can answer and close before it has read all of it.
-                broken = e;
-            }
-            Head answer;
-            try {
-                answer = wire.head();
-            } catch (IOException e) {
-                return sent(call, lost(call, watch, broken == null ? e : broken));
-            }
-            // This comes before each other look at the answer, also at its status.
-            if (!answer.one(CHECK.toLowerCase(Locale.ROOT)).equals(check)) {
-                connections.dropIdle();
-                return sent(call, new Failure(LobsterException.wrongCheck(call.operation), ON_NEW_CONNECTION));
-            }
-            if (answer.status() != 200) {
-                return refused(call, wire, answer);
-            }
-            if (broken != null) {
-                return last(call, sent(call, lost(call, watch, broken)));
-            }
-            try {
-                return checked(call, answer, wire.body(answer, call.max));
-            } catch (Wire.TwoAnswers e) {
-                return last(call, sent(call, lost(call, watch, e)));
-            } catch (IOException e) {
-                return sent(call, lost(call, watch, e));
-            }
-        } finally {
-            connections.give(wire, watch);
+            wire.send(head, call.body);
+        } catch (IOException e) {
+            // A server that refuses a request can answer and close before it has read all of it.
+            broken = e;
+        }
+        Head answer;
+        try {
+            answer = wire.head();
+        } catch (IOException e) {
+            return sent(call, lost(call, watch, broken == null ? e : broken));
+        }
+        // This comes before each other look at the answer, also at its status.
+        if (!answer.one(CHECK.toLowerCase(Locale.ROOT)).equals(check)) {
+            connections.dropIdle();
+            return sent(call, new Failure(LobsterException.wrongCheck(call.operation), ON_NEW_CONNECTION));
+        }
+        if (answer.status() != 200) {
+            return refused(call, wire, answer);
+        }
+        if (broken != null) {
+            return last(call, sent(call, lost(call, watch, broken)));
+        }
+        try {
+            return checked(call, answer, wire.body(answer, call.max));
+        } catch (Wire.TwoAnswers e) {
+            return last(call, sent(call, lost(call, watch, e)));
+        } catch (IOException e) {
+            return sent(call, lost(call, watch, e));
         }
     }
 

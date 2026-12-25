@@ -1,7 +1,9 @@
 package io.github.alexandertyagunov.lobsterdb;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -15,8 +17,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
@@ -31,6 +35,8 @@ final class FakeServer implements AutoCloseable {
             "{\"columns\":[],\"types\":[],\"rows\":[],\"stats\":{\"rows\":0,\"truncated\":false}}";
     static final String CHECK = "Lobster-Request-Check";
     static final String SAVED = "{\"committed\":true,\"inserted_ids\":[\"1\"]}";
+    /** The first line of a request. */
+    private static final Pattern START = Pattern.compile("[A-Z]+ [!-~]+ HTTP/1\\.[01]");
 
     /** A request. The names of the headers have small letters. */
     record Request(String method, String target, Map<String, String> headers, byte[] body) {
@@ -57,6 +63,8 @@ final class FakeServer implements AutoCloseable {
     final AtomicInteger requests = new AtomicInteger();
     /** Gets one permit for each connection that ended. */
     final Semaphore ended = new Semaphore(0);
+    /** The first bytes of each connection that ended, as they came. They can have a token, so no test prints them. */
+    final Queue<byte[]> firstBytes = new ConcurrentLinkedQueue<>();
     private final ServerSocket listener;
     private final Set<Socket> open = ConcurrentHashMap.newKeySet();
     private final Handler handler;
@@ -128,6 +136,25 @@ final class FakeServer implements AutoCloseable {
         }
     }
 
+    /** Keeps the first bytes that come. */
+    private static final class Recorder extends FilterInputStream {
+        private static final int MOST = 1 << 14;
+        private final ByteArrayOutputStream first = new ByteArrayOutputStream();
+
+        Recorder(InputStream in) {
+            super(in);
+        }
+
+        @Override
+        public int read(byte[] bytes, int from, int count) throws IOException {
+            int n = super.read(bytes, from, count);
+            if (n > 0) {
+                first.write(bytes, from, Math.min(n, MOST - first.size()));
+            }
+            return n;
+        }
+    }
+
     /** The stream below, for a test that sends its own value back. */
     static OutputStream raw(OutputStream out) {
         return ((Echo) out).out;
@@ -187,8 +214,10 @@ final class FakeServer implements AutoCloseable {
     }
 
     private void talk(Socket socket) {
+        Recorder recorder = null;
         try (socket) {
-            InputStream in = new BufferedInputStream(socket.getInputStream());
+            recorder = new Recorder(socket.getInputStream());
+            InputStream in = new BufferedInputStream(recorder);
             Echo out = new Echo(socket.getOutputStream());
             boolean isOpen = true;
             while (isOpen) {
@@ -205,12 +234,20 @@ final class FakeServer implements AutoCloseable {
             // The client closed the connection, or it refused the certificate.
         } finally {
             open.remove(socket);
+            if (recorder != null) {
+                firstBytes.add(recorder.first.toByteArray());
+            }
             ended.release();
         }
     }
 
+    /** Reads one request. Bytes that are not HTTP, such as those of TLS, are an error and not a request. */
     static Request read(InputStream in) throws IOException {
-        String[] first = line(in).split(" ");
+        String start = line(in);
+        if (!START.matcher(start).matches()) {
+            throw new IOException("not HTTP");
+        }
+        String[] first = start.split(" ");
         Map<String, String> headers = new HashMap<>();
         for (String line = line(in); !line.isEmpty(); line = line(in)) {
             String[] parts = line.split(": ", 2);
@@ -225,7 +262,7 @@ final class FakeServer implements AutoCloseable {
         if (body.length < length) {
             throw new EOFException();
         }
-        return new Request(first[0], first.length < 2 ? "" : first[1], headers, body);
+        return new Request(first[0], first[1], headers, body);
     }
 
     private static String line(InputStream in) throws IOException {
@@ -235,6 +272,9 @@ final class FakeServer implements AutoCloseable {
                 throw new EOFException();
             }
             line.append((char) b);
+        }
+        if (line.isEmpty() || line.charAt(line.length() - 1) != '\r') {
+            throw new IOException("not HTTP");
         }
         return line.substring(0, line.length() - 1);
     }

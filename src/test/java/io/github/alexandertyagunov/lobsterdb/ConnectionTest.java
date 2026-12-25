@@ -28,6 +28,8 @@ final class ConnectionTest {
     private static final Class<LobsterException.Protocol> PROTOCOL = LobsterException.Protocol.class;
     private static final Class<LobsterException.UnknownOutcome> UNKNOWN = LobsterException.UnknownOutcome.class;
 
+    private static final Transport.Answer EMPTY = new Transport.Answer(null, new byte[0]);
+
     private ConnectionTest() {}
 
     /** An answer to a query or to a write. The column of a result tells which request it is for. */
@@ -253,7 +255,7 @@ final class ConnectionTest {
                     throw new NoClassDefFoundError(VALUE);
                 })) {
             for (String operation : List.of("write", "upload")) {
-                var error = fails(UNKNOWN, operation, () -> Client.written(operation, new byte[0], defect));
+                var error = fails(UNKNOWN, operation, () -> Client.written(operation, EMPTY, answer -> defect.get()));
                 equal("operation", operation, error.operation());
                 fails(UNKNOWN, operation, () -> guarded(operation, false, defect));
             }
@@ -265,7 +267,8 @@ final class ConnectionTest {
             throw full;
         };
         for (Tests.Action call : List.<Tests.Action>of(
-                () -> Client.written("write", new byte[0], noMemory), () -> guarded("upload", false, noMemory))) {
+                () -> Client.written("write", EMPTY, answer -> noMemory.get()),
+                () -> guarded("upload", false, noMemory))) {
             try {
                 call.run();
             } catch (OutOfMemoryError e) {

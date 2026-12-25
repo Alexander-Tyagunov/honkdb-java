@@ -350,7 +350,8 @@ final class SecurityTest {
                 src/example/java/QueryExample.java src/example/java/WriteExample.java
                 src/main/java/Address.java src/main/java/Answers.java
                 src/main/java/Client.java src/main/java/Connections.java src/main/java/Edit.java
-                src/main/java/JsonReader.java src/main/java/RecordView.java
+                src/main/java/JsonReader.java src/main/java/Pending.java src/main/java/RecordView.java
+                src/test/java/CallerTest.java
                 src/main/java/LobsterException.java src/main/java/Transport.java src/main/java/Types.java
                 src/main/java/Values.java src/main/java/Watch.java src/main/java/Wire.java
                 src/main/java/WriteKeys.java src/test/java/KeysServerTest.java src/test/java/KeysTest.java
@@ -359,7 +360,8 @@ final class SecurityTest {
                 src/test/java/FakeServer.java
                 src/test/java/HttpTest.java src/test/java/IdsTest.java src/test/java/NamesTest.java
                 src/test/java/ProcessTest.java src/test/java/SecurityTest.java
-                src/test/java/ServerTest.java src/test/java/Tests.java src/test/java/TlsTest.java
+                src/test/java/ServerTest.java src/test/java/StackTest.java src/test/java/Tests.java
+                src/test/java/TlsTest.java
                 src/test/java/ValuesTest.java src/test/java/WaitingTest.java""".split("\\s+"))), new TreeSet<>(files));
         String module = Files.readString(Path.of("src/main/java/module-info.java"));
         isTrue("the module needs another one", !module.contains("requires"));
