@@ -210,8 +210,14 @@ A server can close a connection that waits for the next call. The client looks a
 opens a new one when it is closed. When the server closes it right after this check, a write ends with `UnknownOutcome`
 too.
 
-A defect of the client after it sent a write also ends with `UnknownOutcome`. Only an `OutOfMemoryError` passes through
-as it is, because the program must see it. After a write, handle it like `UnknownOutcome`.
+A defect of the client after it sent a write also ends with `UnknownOutcome`. Only an `OutOfMemoryError` and a
+`StackOverflowError` pass through as they are, because the program must see them. After a write, handle both like
+`UnknownOutcome`: the changes can be saved or not.
+
+Each call needs up to 300 KB of free stack. It looks for them before it sends anything, so a call from a very deep
+recursion ends at once with a `StackOverflowError`. The usual stack of a thread is large enough. Give a thread with its
+own stack size at least 512 KB. In a virtual thread, call the client while the recursion uses less than a quarter of the
+stack, because Java needs more stack to let a deep one wait.
 
 The computer can be asleep between your call and the first byte. So the client looks at two clocks, that of the
 computer and one that nobody can set, before it sends a write, a file or the request for a backup. When the time limit

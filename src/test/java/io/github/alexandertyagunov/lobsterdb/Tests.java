@@ -39,7 +39,7 @@ final class Tests {
             CallerTest.class, CheckTest.class, ConformanceTest.class, ConnectionTest.class, ContractTest.class,
             EditServerTest.class, EditTest.class, HttpTest.class, IdsTest.class, KeysServerTest.class,
             KeysTest.class, NamesTest.class,
-            ProcessTest.class, SecurityTest.class, ServerTest.class, TlsTest.class,
+            ProcessTest.class, SecurityTest.class, ServerTest.class, StackTest.class, TlsTest.class,
             ValuesTest.class, WaitingTest.class);
 
     private Tests() {}

@@ -20,6 +20,8 @@ The first version of the client, for LobsterDB 0.2.0 or later and version 1 of i
 - An answer can have 131 levels of lists and objects.
 - A number in a `json` value can have 1,000 digits, with those of its exponent, and an exponent from -400 to 400. The
   client keeps its text.
+- A call from a thread with an almost full stack ends with a `StackOverflowError` before it sends anything. Later calls
+  work as usual.
 - `edit` changes a record without a lost change when several clients write. `Change.expecting` gives a write the old
   values, and `LobsterException.RecordChanged` tells that they are different now. An `expected`
   without a value is an error, also in a `Change.operation`.

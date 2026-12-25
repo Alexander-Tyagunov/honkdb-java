@@ -86,6 +86,9 @@ final class JsonReader {
             return false;
         } catch (Wrong e) {
             return e.isRepeatedName;
+        } catch (StackOverflowError e) {
+            // The answer is wrong already, and the reason is not known.
+            return false;
         }
     }
 

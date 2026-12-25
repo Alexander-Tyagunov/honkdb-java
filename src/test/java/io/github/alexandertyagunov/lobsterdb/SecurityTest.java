@@ -360,7 +360,8 @@ final class SecurityTest {
                 src/test/java/FakeServer.java
                 src/test/java/HttpTest.java src/test/java/IdsTest.java src/test/java/NamesTest.java
                 src/test/java/ProcessTest.java src/test/java/SecurityTest.java
-                src/test/java/ServerTest.java src/test/java/Tests.java src/test/java/TlsTest.java
+                src/test/java/ServerTest.java src/test/java/StackTest.java src/test/java/Tests.java
+                src/test/java/TlsTest.java
                 src/test/java/ValuesTest.java src/test/java/WaitingTest.java""".split("\\s+"))), new TreeSet<>(files));
         String module = Files.readString(Path.of("src/main/java/module-info.java"));
         isTrue("the module needs another one", !module.contains("requires"));
