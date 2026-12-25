@@ -69,8 +69,8 @@ final class Answers {
         };
         object(body, in -> name -> {
             switch (name) {
-                case "columns" -> read.columns = in.array(MAX_COLUMNS, JsonReader::string);
-                case "types" -> read.types = in.array(MAX_COLUMNS, JsonReader::string);
+                case "columns" -> read.columns = in.array("columns", MAX_COLUMNS, JsonReader::string);
+                case "types" -> read.types = in.array("columns", MAX_COLUMNS, JsonReader::string);
                 case "rows" -> read.rows = in.later();
                 case "stats" -> read.stats = stats(in);
                 default -> in.skip();
@@ -78,8 +78,12 @@ final class Answers {
         });
         int width = needed(read.columns).size();
         Stats stats = needed(read.stats);
-        if (needed(read.types).size() != width || stats.rows() > MAX_ROWS || stats.rows() * width > MAX_VALUES) {
+        if (needed(read.types).size() != width) {
             throw new Wrong();
+        } else if (stats.rows() > MAX_ROWS) {
+            throw Wrong.tooMany("rows", MAX_ROWS);
+        } else if (stats.rows() * width > MAX_VALUES) {
+            throw Wrong.tooMany("values", MAX_VALUES);
         }
         List<Function<JsonReader, Object>> readers = new ArrayList<>(width);
         for (String type : read.types) {
@@ -245,7 +249,8 @@ final class Answers {
                 default -> in.skip();
             }
         });
-        List<RecordChange> changes = needed(read.changes).array(MAX_ENTRIES, in -> read.records.change(in, true));
+        List<RecordChange> changes =
+                needed(read.changes).array("records", MAX_ENTRIES, in -> read.records.change(in, true));
         return new DryRunResult(changes, read.more, read.triggers, requestId);
     }
 
@@ -269,14 +274,15 @@ final class Answers {
         if (isOneChange) {
             HistoryEntry entry = JsonReader.read(
                     body, JsonReader.MAX_ANSWER_DEPTH, in -> read.records.entry(in, collection, true));
-            List<RecordChange> states = needed(read.states).array(MAX_ENTRIES, in -> read.records.change(in, false));
+            List<RecordChange> states =
+                    needed(read.states).array("records", MAX_ENTRIES, in -> read.records.change(in, false));
             return new History(List.of(entry), states, read.more, requestId);
         }
         if (read.states != null) {
             read.states.skip();
         }
-        List<HistoryEntry> changes =
-                needed(read.changes).array(MAX_ENTRIES, in -> read.records.entry(in, collection, false));
+        List<HistoryEntry> changes = needed(read.changes).array(
+                "history entries", MAX_ENTRIES, in -> read.records.entry(in, collection, false));
         return new History(changes, List.of(), read.more, requestId);
     }
 
@@ -320,7 +326,7 @@ final class Answers {
 
         private void take() {
             if (--left < 0) {
-                throw new Wrong();
+                throw Wrong.tooMany("field values", MAX_FIELDS);
             }
         }
 

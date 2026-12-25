@@ -76,16 +76,16 @@ value.
 A `Json` value is the text that the database has. An object in it can have a name two times, and the client does not
 change this. Many programs that read JSON then use only the last value.
 
-How the server keeps a number in a `json` value depends on its build. The version number does not tell, because two
-builds with the number 0.2.0 differ. To find out, save the number `1.50` in a `json` value and read it:
+The server keeps the text of each number in a `json` value, so `1.50` comes back as `1.50`. A number can have 1,000
+digits, with those of the exponent, and an exponent from -400 to 400. The server refuses other numbers, and those above
+the largest `float` of 64 bits. It still rounds a number in a default value of a field, and one in a file that you
+import.
 
-- `1.50` comes back: the server keeps the text of each number. It can have 1,000 digits, with those of the exponent, and
-  an exponent from -400 to 400. The server refuses other numbers, and those above the largest `float` of 64 bits. It
-  still rounds a number in a default value of a field, and one in a file that you import.
-- `1.5` comes back: the server keeps whole numbers from -2^63 to 2^64 - 1. It rounds each other number to a `float` of
-  64 bits.
+Some earlier builds with the number 0.2.0 round each number to a `float` of 64 bits, apart from whole numbers from -2^63
+to 2^64 - 1. There, `1.50` comes back as `1.5`. The version number does not tell, so save `1.50` and read it to find
+out.
 
-With each server, a string keeps all its digits. The client reads and sends each number of the first list item. For one
+With each server, a string keeps all its digits. The client reads and sends each number that the server permits. For one
 with an exponent outside -400 to 400, or with more than 1,010 characters, a read fails with
 `LobsterException.Protocol`, and a write with `LobsterException.Request` before it is sent.
 
@@ -267,6 +267,7 @@ A write that is on its way can also arrive late, for example when a network hold
 
 The server keeps at most 200,000 keys for one token. With keys that it keeps for about 70 minutes, this is about 47
 writes in each second. After that, it answers `Busy`. Put several changes into one write when you have more.
+For 70 minutes after a start of the server, the keys from before the start count too.
 
 ## Files
 
@@ -312,9 +313,10 @@ Each error is a `LobsterException`, which no method must declare. Its class tell
 | `Protocol` | the answer is not one of this API, or it is too large |
 | `UnknownOutcome` | a write was sent, and there is no clear answer. **It can be saved** |
 
-- `code()` is the reason for programs, such as `not_unique`. Two codes come only from the client. `repeated_name` is for
-  an answer with an object that has a name two times, because two programs can read it in two ways. `request_check_failed`
-  is for an answer that has no proof that it is for this request, see [Connection](#connection).
+- `code()` is the reason for programs, such as `not_unique`. Three codes come only from the client. `repeated_name` is
+  for an answer with an object that has a name two times, because two programs can read it in two ways.
+  `answer_too_large` is for an answer over a [limit](#limits) of this client. `request_check_failed` is for an answer
+  that has no proof that it is for this request, see [Connection](#connection).
 - `requestId()` finds the call in the log of the server.
 - `position()` is the number of the change. `start()` and `end()` mark the wrong part of the query.
 - The text of an error has no value, no token and no address.
@@ -364,13 +366,27 @@ connection. This is slower.
 | Time for a call with a file | 150 s, or `timeout` |
 | Runs of the function of `edit` | 5 |
 | Connections | 64 |
-| Size of a request | 4 MiB |
+| Size of a request | 4 MiB, or 1 MiB on a server with less than 512 MiB of memory |
+| Records that one write reads and writes, counted by the server | 128 MiB |
+| Time in which the server starts the changes of one write | 30 s |
 | Size of a file | 25 MiB |
-| Size of an answer | 17 MiB, with 100,000 rows and 4,000,000 values |
+| Size of an answer | 17 MiB |
+| Rows, columns and values in the answer to a query | 100,000, 10,000 and 4,000,000 |
+| Field values in the answer to a history, a write or a `dryRun`, with the types of the fields | 1,000,000 |
+| Entries of a history, and records of one change or a `dryRun` | 10,000 |
+| Names in one object of an answer, but not in a `json` value | 10,000 |
 | Parameters of a query | 1,000 |
 | Values in the list of a parameter | 10,000 |
 | Lists and objects inside of each other, in a request | 64 levels |
 | Lists and objects inside of each other, in an answer | 131 levels |
+
+The server can send an answer that is over a limit of the client. The client then returns no part of it, and the error
+is `LobsterException.Protocol` with the code `answer_too_large`. Ask for fewer rows, fields or entries. After a write,
+the error is `LobsterException.UnknownOutcome` with the same code, and the changes can be saved.
+
+When a write needs more than 128 MiB or 30 s, the server saves nothing. The error is `LobsterException.Request` with
+the code `write_too_large`. Send fewer changes in one call. A record counts each time that a change reads or writes it,
+also for `expected`, a trigger, a role and the history.
 
 The client repeats a read at most two times: after a broken connection, and after the status 429 or 503 when the answer
 has the header `Retry-After`. It waits for the time in this header, at most 10 s, and never longer than the time of the

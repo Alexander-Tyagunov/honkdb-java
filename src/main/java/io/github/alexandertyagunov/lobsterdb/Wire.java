@@ -48,8 +48,23 @@ final class Wire implements Closeable {
     static final class Refused extends IOException {
         private static final long serialVersionUID = 1;
 
+        final boolean isTooLarge;
+
         Refused(String reason) {
+            this(reason, false);
+        }
+
+        private Refused(String reason, boolean isTooLarge) {
             super(reason);
+            this.isTooLarge = isTooLarge;
+        }
+
+        /** The health of a server has a limit below 1 MiB. A longer answer to this is not one of LobsterDB. */
+        static Refused tooLarge(long max) {
+            long mebibytes = max >> 20;
+            String reason = "the answer is too large";
+            return mebibytes == 0 ? new Refused(reason)
+                    : new Refused(reason + " for this client (limit " + mebibytes + " MiB)", true);
         }
     }
 
@@ -268,7 +283,7 @@ final class Wire implements Closeable {
     /** Reads this many bytes. The memory grows with the bytes that arrive, and not with the length in the head. */
     private void take(ByteArrayOutputStream body, long length, long max) throws IOException {
         if (length > max - body.size()) {
-            throw new Refused("the answer is too large");
+            throw Refused.tooLarge(max);
         }
         for (long left = length; left > 0; ) {
             if (at == end) {

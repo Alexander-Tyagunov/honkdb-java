@@ -350,6 +350,19 @@ final class Cases {
         return new ArrayList<>(checks.keySet().stream().filter(name -> !checks.get(name)).toList());
     }
 
+    /** For the answers of two servers. Each server has another version of the schema for a role. */
+    static Got withoutVersion(Map<String, Object> one, Got got) {
+        Got same = got.stable();
+        String mark = "\"version\":\"";
+        int start = same.body().indexOf(mark) + mark.length();
+        int end = same.body().indexOf('"', start);
+        if (!((String) one.get("path")).startsWith("/v1/schema") || start < mark.length() || end <= start) {
+            return same;
+        }
+        return new Got(same.status(), same.headers(),
+                same.body().substring(0, start) + "$version" + same.body().substring(end));
+    }
+
     /** Puts a mark in place of the id that the case sent. An error can repeat it. */
     static Got withoutId(Map<String, Object> one, Got got) {
         String id = "";

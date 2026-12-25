@@ -334,7 +334,8 @@ final class Transport implements AutoCloseable {
         // Only the messages of these two classes are from this package. Others can have an address or a part of a
         // certificate.
         if (cause instanceof Wire.Refused refused) {
-            return new Failure(new LobsterException.Protocol(facts, refused.getMessage()), NEVER);
+            return new Failure(refused.isTooLarge ? LobsterException.tooLarge(call.operation, refused.getMessage())
+                    : new LobsterException.Protocol(facts, refused.getMessage()), NEVER);
         }
         if (end == End.TIME) {
             return new Failure(new LobsterException.Timeout(facts, "there was no answer in time"), NEVER);

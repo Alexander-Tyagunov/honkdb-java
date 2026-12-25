@@ -135,7 +135,8 @@ final class ConformanceTest {
                     if (want.get("same_as") != null && !same.equals(earlier.get((String) want.get("same_as")))) {
                         wrong.add("it is not the same as " + want.get("same_as"));
                     }
-                    if (other != null && !other.send(json, one).stable().equals(got.stable())) {
+                    if (other != null && !Cases.withoutVersion(one, other.send(json, one))
+                            .equals(Cases.withoutVersion(one, got))) {
                         wrong.add("hidden data changes the answer");
                     }
                     Asked asked = times > 1 ? null : ask(second, one);

@@ -83,9 +83,10 @@ public abstract sealed class LobsterException extends RuntimeException {
 
     /**
      * The reason for programs, such as "not_unique". It is empty when the answer does not come from the API. The
-     * server can have codes that are not in its documentation yet. Two codes come only from the client:
-     * "repeated_name" for an answer with an object that has a name twice, and "request_check_failed" for an answer
-     * that has no proof that it is for this request. {@link Client#edit} also makes "record_not_found" itself, with
+     * server can have codes that are not in its documentation yet. Three codes come only from the client:
+     * "repeated_name" for an answer with an object that has a name twice, "answer_too_large" for an answer over a
+     * limit of this client, and "request_check_failed" for an answer that has no proof that it is for this request.
+     * {@link Client#edit} also makes "record_not_found" itself, with
      * the status 0, when its query finds no record.
      */
     public String code() {
@@ -199,6 +200,11 @@ public abstract sealed class LobsterException extends RuntimeException {
     static Protocol repeatedName(Facts facts) {
         return new Protocol(new Facts(facts.operation, facts.status, "repeated_name", facts.requestId, ServerText.NONE),
                 "an object in the answer has a name twice");
+    }
+
+    /** An answer over a limit of this client. The text has only the limit, and nothing of the answer. */
+    static Protocol tooLarge(String operation, String reason) {
+        return new Protocol(new Facts(operation, 0, "answer_too_large", "", ServerText.NONE), reason);
     }
 
     /** The answer can be for another request, so the error has no part of it. */
