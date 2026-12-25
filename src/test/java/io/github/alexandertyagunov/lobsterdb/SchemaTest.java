@@ -38,6 +38,7 @@ final class SchemaTest {
     private static final Class<LobsterException.Request> REQUEST = LobsterException.Request.class;
     private static final Class<LobsterException.UnknownOutcome> UNKNOWN = LobsterException.UnknownOutcome.class;
     private static final String DRY = "{\"committed\":false,\"dry_run\":true,\"more\":0,\"records\":[]";
+    private static final String SAVED = "{\"committed\":true,\"inserted_ids\":[\"1\"]";
     private static final String FIELD = "{\"collection\":\"a\",\"field\":\"b\",\"filled\":2";
     private static final String LINK =
             "{\"collection\":\"a\",\"field\":\"b\",\"target\":\"c\",\"use\":\"has(a.b)\"}";
@@ -115,14 +116,18 @@ final class SchemaTest {
                 return false;
             }
             return write(out, answer(409, "application/json", "",
-                    "{\"error\":{\"code\":\"roles_can_use\",\"message\":\"" + VALUE + "\",\"position\":1}}"));
+                    "{\"error\":{\"code\":\"roles_can_use\",\"message\":\"" + VALUE + "\",\"hint\":\"" + TOKEN
+                            + "\",\"position\":1}}"));
         };
         try (FakeServer fake = FakeServer.withInfo(handler);
                 Client client = Client.builder(fake.address(), TOKEN).writeKeys(true).build()) {
             List<Change> changes = List.of(addNote());
-            isTrue("roles", client.dryRun(changes).addedFields().get(0).visibleToRoles().any().orElseThrow());
+            isTrue("roles", client.dryRun(changes).addedFields().orElseThrow().get(0).visibleToRoles().any()
+                    .orElseThrow());
             fails(UNKNOWN, "after a lost answer", () -> client.write(changes));
             var error = fails(LobsterException.RolesCanUse.class, "refused", () -> client.write(changes));
+            // The text of the error is that of the client. The text of the server is only in its own methods.
+            equal("the text of the server", List.of(VALUE, TOKEN), List.of(error.serverMessage(), error.serverHint()));
             equal("the error", "write: status 409: roles_can_use: roles of the database would see or write the new "
                     + "field. A person decides if they can", error.getMessage());
             isTrue("it is a request error", LobsterException.Request.class.isInstance(error));
@@ -135,10 +140,8 @@ final class SchemaTest {
     @Test
     static void answersAboutNewFields() throws Exception {
         AtomicReference<String> body = new AtomicReference<>();
-        AtomicReference<String> header = new AtomicReference<>("");
-        FakeServer.Handler handler =
-                (request, out) -> write(out, answer(200, "application/json", header.get(), body.get()));
-        try (FakeServer fake = new FakeServer(handler); Client client = new Client(fake.address(), TOKEN)) {
+        try (FakeServer fake = new FakeServer((request, out) -> write(out, json(body.get())));
+                Client client = new Client(fake.address(), TOKEN)) {
             Map<String, RoleAccess> table = Map.of(
                     "", new RoleAccess(Optional.empty(), Optional.empty()),
                     "true", new RoleAccess(Optional.of(true), Optional.empty()),
@@ -150,30 +153,12 @@ final class SchemaTest {
                         + (row.getKey().isEmpty() ? "" : ",\"visible_to_roles\":" + row.getKey()) + "}]}");
                 equal("roles " + row.getKey(),
                         List.of(new AddedField("a", "b", 2, row.getValue(), RoleAccess.NOT_TOLD)),
-                        client.dryRun(INSERT).addedFields());
+                        client.dryRun(INSERT).addedFields().orElseThrow());
             }
             isTrue("not told", RoleAccess.NOT_TOLD.toString().contains("not told"));
             body.set(DRY + ",\"second_links\":[" + LINK + "]}");
-            equal("second links", List.of(new SecondLink("a", "b", "c", "has(a.b)")),
+            equal("second links", Optional.of(List.of(new SecondLink("a", "b", "c", "has(a.b)"))),
                     client.dryRun(INSERT).secondLinks());
-            body.set(DRY + "}");
-            equal("empty lists", List.of(List.of(), List.of()),
-                    List.of(client.dryRun(INSERT).addedFields(), client.dryRun(INSERT).secondLinks()));
-
-            // A list that is missing is empty after a write, and not told after a repeated one.
-            String saved = "{\"committed\":true,\"inserted_ids\":[\"1\"]";
-            for (boolean isRepeated : new boolean[] {false, true}) {
-                header.set(isRepeated ? "Lobster-Replayed: yes\r\n" : "");
-                body.set(saved + "}");
-                var got = client.write(INSERT);
-                equal("fields", isRepeated ? Optional.empty() : Optional.of(List.of()), got.addedFields());
-                equal("links", isRepeated ? Optional.empty() : Optional.of(List.of()), got.secondLinks());
-                body.set(saved + ",\"added_fields\":[" + FIELD + "}],\"second_links\":[" + LINK + "]}");
-                got = client.write(INSERT);
-                equal("one of each", List.of(1, 1), List.of(
-                        got.addedFields().orElseThrow().size(), got.secondLinks().orElseThrow().size()));
-            }
-            header.set("");
             for (String wrong : List.of("\"added_fields\":null", "\"added_fields\":{}", "\"added_fields\":[null]",
                     "\"added_fields\":[{}]", "\"added_fields\":[{\"collection\":\"a\",\"field\":\"b\"}]",
                     "\"added_fields\":[{\"collection\":\"a\",\"field\":\"b\",\"filled\":-1}]",
@@ -185,10 +170,55 @@ final class SchemaTest {
                     "\"added_fields\":[" + FIELD + ",\"writable_by_roles\":0}]",
                     "\"second_links\":null", "\"second_links\":[1]",
                     "\"second_links\":[{\"collection\":\"a\",\"field\":\"b\",\"target\":\"c\"}]")) {
-                body.set(DRY + "," + wrong + "}");
-                fails(PROTOCOL, wrong, () -> client.dryRun(INSERT));
-                body.set(saved + "," + wrong + "}");
-                fails(UNKNOWN, wrong, () -> client.write(INSERT));
+                for (List<Change> changes : List.of(INSERT, List.of(addNote()))) {
+                    body.set(DRY + "," + wrong + "}");
+                    fails(PROTOCOL, wrong, () -> client.dryRun(changes));
+                    body.set(SAVED + "," + wrong + "}");
+                    fails(UNKNOWN, wrong, () -> client.write(changes));
+                }
+            }
+        }
+    }
+
+    /** One request, and the number of new fields and of second links in its result. -1 is for "not told". */
+    private record Row(String name, List<Change> changes, String members, int fields, int links) {}
+
+    private static int size(Optional<? extends List<?>> list) {
+        return list.isPresent() ? list.get().size() : -1;
+    }
+
+    /** After an add_fields, an answer without added_fields tells nothing about the new fields. */
+    @Test
+    static void listsThatAreNotTold() throws Exception {
+        String added = ",\"added_fields\":[" + FIELD + "}]";
+        String warned = ",\"second_links\":[" + LINK + "]";
+        List<Change> note = List.of(addNote());
+        List<Change> raw = List.of(Change.operation("add_fields", Map.of("collection", "a", "fields", List.of())));
+        List<Row> rows = List.of(
+                new Row("insert", INSERT, "", 0, 0),
+                new Row("insert, both lists", INSERT, added + warned, 1, 1),
+                new Row("add_fields", note, "", -1, -1),
+                new Row("raw add_fields", raw, "", -1, -1),
+                new Row("add_fields after another change", List.of(INSERT.get(0), addNote()), "", -1, -1),
+                new Row("add_fields, only a second link", note, warned, -1, -1),
+                new Row("add_fields, no second link", note, added, 1, 0),
+                new Row("add_fields, both lists", note, added + warned, 1, 1));
+        AtomicReference<String> next = new AtomicReference<>();
+        try (FakeServer fake = new FakeServer((request, out) -> write(out, next.get()));
+                Client client = new Client(fake.address(), TOKEN)) {
+            for (Row row : rows) {
+                List<Integer> want = List.of(row.fields, row.links);
+                next.set(json(DRY + row.members + "}"));
+                var dry = client.dryRun(row.changes);
+                equal("dry run, " + row.name, want, List.of(size(dry.addedFields()), size(dry.secondLinks())));
+                for (boolean isRepeated : new boolean[] {false, true}) {
+                    next.set(answer(200, "application/json", isRepeated ? "Lobster-Replayed: yes\r\n" : "",
+                            SAVED + row.members + "}"));
+                    var saved = client.write(row.changes);
+                    equal("write, " + row.name + ", repeated: " + isRepeated, want,
+                            List.of(size(saved.addedFields()), size(saved.secondLinks())));
+                    equal("replayed", isRepeated, saved.replayed());
+                }
             }
         }
     }
@@ -351,9 +381,10 @@ final class SchemaTest {
             Change change = Change.addFields("products", List.of(Map.of("name", "country", "type", "string")))
                     .filling(Map.of("country", "DE"));
             var dry = admin.dryRun(List.of(change));
-            equal("names", Optional.of(List.of("sales")), dry.addedFields().get(0).visibleToRoles().names());
+            equal("names", Optional.of(List.of("sales")),
+                    dry.addedFields().orElseThrow().get(0).visibleToRoles().names());
             equal("others", Map.of(), dry.other());
-            RoleAccess access = writer.dryRun(List.of(change)).addedFields().get(0).writableByRoles();
+            RoleAccess access = writer.dryRun(List.of(change)).addedFields().orElseThrow().get(0).writableByRoles();
             equal("only yes", new RoleAccess(Optional.of(true), Optional.empty()), access);
             fails(LobsterException.RolesCanUse.class, "no decision", () -> writer.write(List.of(change)));
             var saved = writer.write(List.of(change.rolesCanUse(true)));

@@ -209,7 +209,8 @@ final class SecurityTest {
                 new Result(List.of(VALUE), List.of(VALUE), List.of(List.of(VALUE)), stats, ID),
                 new WriteResult(List.of(OptionalLong.of(1)), 1, List.of(defaults), false, json,
                         Optional.of(List.of()), Optional.of(List.of()), Map.of("new", json), true, ID),
-                new DryRunResult(List.of(change), 0, json, List.of(), List.of(), Map.of("new", json), ID),
+                new DryRunResult(List.of(change), 0, json, Optional.of(List.of()), Optional.of(List.of()),
+                        Map.of("new", json), ID),
                 new History(List.of(entry), List.of(change), 0, ID), new NewFile(VALUE, VALUE, bytes),
                 // No object shows a hash, which is as private as the file.
                 new StoredFile(VALUE, bytes, Optional.of(VALUE), ID),

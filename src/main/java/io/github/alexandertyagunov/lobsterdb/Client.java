@@ -360,23 +360,31 @@ public final class Client implements AutoCloseable {
         // The caller can change the list while the call runs.
         List<Change> all = List.copyOf(changes);
         Call call = post("write", "/v1/write", writeRequest(all, reason), false, false);
+        boolean addsFields = hasAddFields(all);
         // Java makes the reader before the write is sent, so an error in this step cannot hide the result.
-        Function<Answer, WriteResult> reader = answer ->
-                Answers.written(answer.body(), all.size(), answer.isReplayed(), answer.requestId());
+        Function<Answer, WriteResult> reader = answer -> Answers.written(
+                answer.body(), all.size(), addsFields, answer.isReplayed(), answer.requestId());
         return written("write", sending("write", () -> keys.send(call, limit, start)), reader);
     }
 
     /** Checks the changes and shows what they would do. It saves nothing. */
     public DryRunResult dryRun(List<Change> changes) {
         needStack();
-        Map<String, Object> request = writeRequest(changes, "");
+        // The caller can change the list while the call runs.
+        List<Change> all = List.copyOf(changes);
+        Map<String, Object> request = writeRequest(all, "");
         request.put("dry_run", true);
         Answer answer = transport.send(post("dry run", "/v1/write", request, true, false));
         // Without a clear word that this was a dry run, nothing shows that the changes were not saved.
         if (!written("dry run", answer, got -> Answers.isDryRun(got.body()))) {
             throw notLobster("dry run").asUnknownOutcome();
         }
-        return read("dry run", answer.body(), () -> Answers.dryRun(answer.body(), answer.requestId()));
+        return read("dry run", answer.body(),
+                () -> Answers.dryRun(answer.body(), hasAddFields(all), answer.requestId()));
+    }
+
+    private static boolean hasAddFields(List<Change> changes) {
+        return changes.stream().anyMatch(change -> change.operation.equals(Change.ADD_FIELDS));
     }
 
     private static Map<String, Object> writeRequest(List<Change> changes, String reason) {

@@ -180,9 +180,9 @@ final class IdsTest {
                     + "\"id\":\"1\",\"before\":null,\"after\":{\"l\":" + link + "}}]}")
                     .getBytes(StandardCharsets.UTF_8);
             if (link.equals("\"5\"") || link.equals("null")) {
-                Answers.dryRun(body, "");
+                Answers.dryRun(body, false, "");
             } else {
-                isWrong("a record with the link " + link, () -> Answers.dryRun(body, ""));
+                isWrong("a record with the link " + link, () -> Answers.dryRun(body, false, ""));
             }
         }
     }
@@ -275,7 +275,7 @@ final class IdsTest {
                         + "\"id\":\"1\",\"before\":null,\"after\":{\"j\":" + value + ",\"new\":" + value + "}}]}")
                         .getBytes(StandardCharsets.UTF_8);
                 equal("record", Map.of("j", new Json(value), "new", new Json(value)),
-                        Answers.dryRun(dry, "").records().get(0).after().record());
+                        Answers.dryRun(dry, false, "").records().get(0).after().record());
                 equal("sent", value, new String(Values.write(new Json(value)), StandardCharsets.UTF_8));
             }
             // A program can calculate with each number that the client gives it.

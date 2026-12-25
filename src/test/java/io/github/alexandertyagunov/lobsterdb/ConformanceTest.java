@@ -377,6 +377,27 @@ final class ConformanceTest {
     }
 
     /**
+     * Compares the codes after which a write saved nothing with x-known-codes in openapi.yaml. After "internal", the
+     * server does not know what it saved.
+     */
+    @Test
+    static void knownCodesOfTheContract() throws Exception {
+        List<String> lines = Files.readAllLines(FOLDER.resolve("openapi.yaml"));
+        int start = lines.stream().map(String::strip).toList().indexOf("x-known-codes:");
+        isTrue("openapi.yaml has x-known-codes", start >= 0);
+        Set<String> codes = new TreeSet<>();
+        for (String line : lines.subList(start + 1, lines.size())) {
+            if (!line.matches(" +\"[0-9]{3}\": \\[.*]")) {
+                break;
+            }
+            codes.addAll(List.of(line.substring(line.indexOf('[') + 1, line.length() - 1).split(", ")));
+        }
+        Set<String> want = new TreeSet<>(Transport.KNOWN_CODES);
+        isTrue("internal is not one of the client", want.add("internal"));
+        equal("codes", want, codes);
+    }
+
+    /**
      * Makes each call fail with an answer that asks for another try. The client can repeat only the calls that
      * openapi.yaml marks as x-read.
      */

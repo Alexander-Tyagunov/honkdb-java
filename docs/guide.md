@@ -262,7 +262,8 @@ write can be saved twice.
   either, so stop the programs that write before you restore one.
 
 `replayed()` of the result is true when the answer is a repeated one. Such an answer has no `defaults()`, and the id of a
-new record can be empty. `addedFields()` and `secondLinks()` can be empty too, see [Add a field](#add-a-field).
+new record can be empty. After a `Change.addFields`, `addedFields()` and `secondLinks()` are empty too, see
+[Add a field](#add-a-field).
 
 `UnknownOutcome` stays possible, for example when all tries fail. **Look before you call `write` again**, because a new
 call has a new key, so the server cannot know that it is the same write.
@@ -287,7 +288,9 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
     // Warning: this adds a field to products, so it works one time with a database. Try it with the demo shop.
     Change country = Change.addFields("products", List.of(Map.of("name", "country", "type", "string")))
             .filling(Map.of("country", "DE"));
-    for (var field : db.dryRun(List.of(country)).addedFields()) {
+    var fields = db.dryRun(List.of(country)).addedFields().orElseThrow(
+            () -> new IllegalStateException("The server did not tell what the change does."));
+    for (var field : fields) {
         System.out.println(field.field() + " " + field.filled() + " " + field.visibleToRoles().names());
     }
     db.write(List.of(country));
@@ -322,9 +325,11 @@ a `null`. The server refuses one for a field of the type `json` or `file`.
 An empty `Optional` means that the server did not tell it. **Then a role can still have access.** A list of names without
 a name means that no role has access.
 
-After a `write`, `addedFields()` and `secondLinks()` are an `Optional` with a list. It is empty when the server did not
-tell the list. This is so for a repeated answer, see [Repeat a write safely](#repeat-a-write-safely). The write is saved,
-and an empty `Optional` does not mean that no field was added. `describe` shows the fields.
+After a `dryRun` and a `write`, `addedFields()` and `secondLinks()` are an `Optional` with a list. When the changes have
+a `Change.addFields` and the answer does not have the new fields, both are empty. This is so for a repeated answer, see
+[Repeat a write safely](#repeat-a-write-safely). It is not an error: the write is saved, and `describe` shows the
+fields. **An empty `Optional` does not mean that no field was added**, and after a `dryRun` it does not mean that no role
+would see the field.
 
 `secondLinks()` is a warning. The collection now has two links to the same other collection, so `has()` in a query must
 name one of them. `use()` has the text for this, such as `has(orders.customer)`. Correct the queries that use `has()` with

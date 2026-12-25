@@ -158,9 +158,11 @@ final class Answers {
     /**
      * Reads the answer to a write.
      *
+     * @param addsFields one of the changes is an add_fields
      * @param isReplayed the server repeats the answer to an earlier write with the same key
      */
-    static WriteResult written(byte[] body, int changes, boolean isReplayed, String requestId) {
+    static WriteResult written(
+            byte[] body, int changes, boolean addsFields, boolean isReplayed, String requestId) {
         var read = new Object() {
             boolean isCommitted;
             List<OptionalLong> ids;
@@ -169,9 +171,8 @@ final class Answers {
             JsonReader defaults;
             boolean isComplete = true;
             Json triggers;
-            // Only a repeated answer can leave out a list that is not empty.
-            List<AddedField> fields = isReplayed ? null : List.of();
-            List<SecondLink> links = isReplayed ? null : List.of();
+            List<AddedField> fields;
+            List<SecondLink> links;
             final Map<String, Json> other = new LinkedHashMap<>();
         };
         object(body, in -> name -> {
@@ -193,48 +194,83 @@ final class Answers {
         }
         List<Defaults> defaults =
                 read.defaults == null ? List.of() : read.defaults.array(changes, read.records::defaults);
+        boolean isTold = areFieldsTold(addsFields, read.fields);
         return new WriteResult(
                 needed(read.ids), read.change, defaults, !read.isComplete, read.triggers,
-                Optional.ofNullable(read.fields), Optional.ofNullable(read.links),
+                told(isTold, read.fields), told(isTold, read.links),
                 Collections.unmodifiableMap(read.other), isReplayed, requestId);
     }
 
-    /** Reads what the server tells about itself. The version can be empty, because the write keys do not need it. */
-    static ServerInfo info(byte[] body, String requestId) {
+    /**
+     * After an add_fields, an answer without added_fields tells nothing about the new fields. So it does not tell
+     * either that there are no second links.
+     */
+    private static boolean areFieldsTold(boolean addsFields, List<AddedField> fields) {
+        return !addsFields || fields != null;
+    }
+
+    /** Returns a list of an answer. The server leaves out an empty one. */
+    private static <T> Optional<List<T>> told(boolean isTold, List<T> list) {
+        return isTold ? Optional.of(list == null ? List.of() : list) : Optional.empty();
+    }
+
+    /**
+     * Reads how long the server keeps a key, or zero when it keeps none. It looks at no other member of the answer,
+     * because another form of one must not stop a write.
+     */
+    static Duration keyLife(byte[] body) {
+        var read = new Object() {
+            Duration life = Duration.ZERO;
+        };
+        object(body, in -> name -> {
+            if (name.equals("idempotency")) {
+                read.life = keyLife(in);
+            } else {
+                in.skip();
+            }
+        });
+        return read.life;
+    }
+
+    private static Duration keyLife(JsonReader in) {
+        if (in.isNull()) {
+            return Duration.ZERO;
+        }
+        long[] seconds = {0};
+        in.members(NAMES, name -> {
+            if (name.equals("seconds")) {
+                seconds[0] = in.count();
+            } else {
+                in.skip();
+            }
+        });
+        if (seconds[0] <= 0) {
+            throw new Wrong();
+        }
         // More than each real value, and far from the limit of the calculation with nanoseconds.
-        long most = TimeUnit.DAYS.toSeconds(365);
+        return Duration.ofSeconds(Math.min(seconds[0], TimeUnit.DAYS.toSeconds(365)));
+    }
+
+    /** Reads what the server tells about itself. The version is empty when the answer has none. */
+    static ServerInfo info(byte[] body, String requestId) {
         var read = new Object() {
             String version = "";
             List<String> changes = List.of();
-            long seconds;
+            Duration life = Duration.ZERO;
         };
         object(body, in -> outer -> {
             switch (outer) {
                 case "version" -> read.version = in.text();
                 case "schema_changes" ->
                         read.changes = in.array("schema changes", MAX_ENTRIES, JsonReader::string);
-                case "idempotency" -> {
-                    if (!in.isNull()) {
-                        in.members(NAMES, name -> {
-                            if (name.equals("seconds")) {
-                                read.seconds = in.count();
-                            } else {
-                                in.skip();
-                            }
-                        });
-                        if (read.seconds <= 0) {
-                            throw new Wrong();
-                        }
-                    }
-                }
+                case "idempotency" -> read.life = keyLife(in);
                 default -> in.skip();
             }
         });
         if (read.changes.contains("")) {
             throw new Wrong();
         }
-        return new ServerInfo(
-                read.version, read.changes, Duration.ofSeconds(Math.min(read.seconds, most)), requestId);
+        return new ServerInfo(read.version, read.changes, read.life, requestId);
     }
 
     private static SecondLink secondLink(JsonReader in) {
@@ -279,14 +315,14 @@ final class Answers {
         return !is[0] && is[1];
     }
 
-    static DryRunResult dryRun(byte[] body, String requestId) {
+    static DryRunResult dryRun(byte[] body, boolean addsFields, String requestId) {
         var read = new Object() {
             final Records records = new Records();
             JsonReader changes;
             long more;
             Json triggers;
-            List<AddedField> fields = List.of();
-            List<SecondLink> links = List.of();
+            List<AddedField> fields;
+            List<SecondLink> links;
             final Map<String, Json> other = new LinkedHashMap<>();
         };
         object(body, in -> name -> {
@@ -303,7 +339,9 @@ final class Answers {
         });
         List<RecordChange> changes =
                 needed(read.changes).array("records", MAX_ENTRIES, in -> read.records.change(in, true));
-        return new DryRunResult(changes, read.more, read.triggers, read.fields, read.links,
+        boolean isTold = areFieldsTold(addsFields, read.fields);
+        return new DryRunResult(
+                changes, read.more, read.triggers, told(isTold, read.fields), told(isTold, read.links),
                 Collections.unmodifiableMap(read.other), requestId);
     }
 

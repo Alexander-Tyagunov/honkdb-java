@@ -325,9 +325,9 @@ public final class Types {
      * @param defaults the values that the server added to new records
      * @param areDefaultsCut true when some defaults are missing here, because there are too many
      * @param triggers the triggers that ran, or null
-     * @param addedFields the fields that the write added. Empty means that the server did not tell them, which is only
-     *     so when replayed is true. It does not mean that no field was added
-     * @param secondLinks warnings about links. Empty means the same as for addedFields
+     * @param addedFields the fields that {@link Change#addFields} added. Empty means that the answer does not have
+     *     them, such as a repeated one. The fields are saved then too
+     * @param secondLinks warnings about links. It is empty when addedFields is
      * @param other the members of the answer that this version does not read, by name
      * @param replayed true when an earlier try of this call saved the changes, and its answer was lost. Then defaults
      *     is empty and triggers is null, also when the server added values or ran triggers. See
@@ -357,14 +357,15 @@ public final class Types {
      *
      * @param more the number of records that are not in the list
      * @param triggers the triggers that ran, or null
-     * @param addedFields the fields that the write would add
-     * @param secondLinks warnings about links
+     * @param addedFields the fields that {@link Change#addFields} would add. Empty means that the answer does not have
+     *     them. It does not mean that no role of the database would see them
+     * @param secondLinks warnings about links. It is empty when addedFields is
      * @param other the members of the answer that this version does not read, by name
      * @param requestId finds the call in the log of the server
      */
     public record DryRunResult(
-            List<RecordChange> records, long more, Json triggers, List<AddedField> addedFields,
-            List<SecondLink> secondLinks, Map<String, Json> other, String requestId) {
+            List<RecordChange> records, long more, Json triggers, Optional<List<AddedField>> addedFields,
+            Optional<List<SecondLink>> secondLinks, Map<String, Json> other, String requestId) {
         @Override
         public String toString() {
             return "DryRunResult(" + records.size() + " records, " + more + " more)";

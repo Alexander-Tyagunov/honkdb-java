@@ -241,7 +241,9 @@ final class ContractTest {
             String records = "[{\"collection\":\"orders\",\"id\":\"9\",\"before\":null,\"after\":" + record + "},"
                     + "{\"before\":\"purged\",\"after\":{\"total\":null},\"collection\":\"orders\",\"id\":\"8\"}]";
             answer.set("{\"committed\":false,\"dry_run\":true,\"more\":2,\"records\":" + records + "," + TYPES + "}");
-            equal("dry run", new DryRunResult(changes, 2, null, List.of(), List.of(), Map.of(), ID),
+            equal("dry run",
+                    new DryRunResult(
+                            changes, 2, null, Optional.of(List.of()), Optional.of(List.of()), Map.of(), ID),
                     client.dryRun(INSERT));
 
             String entry = "\"change\":41,\"at\":\"2026-12-24T04:33:42.5Z\",\"by\":\"web\","

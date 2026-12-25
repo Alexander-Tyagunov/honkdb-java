@@ -12,7 +12,9 @@ final class AddFieldsExample {
             // Warning: this adds a field to products, so it works one time with a database. Try it with the demo shop.
             Change country = Change.addFields("products", List.of(Map.of("name", "country", "type", "string")))
                     .filling(Map.of("country", "DE"));
-            for (var field : db.dryRun(List.of(country)).addedFields()) {
+            var fields = db.dryRun(List.of(country)).addedFields().orElseThrow(
+                    () -> new IllegalStateException("The server did not tell what the change does."));
+            for (var field : fields) {
                 System.out.println(field.field() + " " + field.filled() + " " + field.visibleToRoles().names());
             }
             db.write(List.of(country));
