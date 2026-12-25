@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
@@ -247,9 +248,9 @@ public final class Client implements AutoCloseable {
      * and the caller gets it as it is.
      *
      * <p>After 5 runs, the error is {@link LobsterException.RecordChanged}, and nothing was saved. This can happen when
-     * many clients change one record. After {@link LobsterException.UnknownOutcome}, the change can be saved, and the
-     * function does not run again. The time limit of a call is for all runs together. It does not stop the function
-     * itself.
+     * many clients change one record. After {@link LobsterException.UnknownOutcome}, the change can be saved, or
+     * nothing was saved. The function does not run again. The time limit of a call is for all runs together. It does
+     * not stop the function itself.
      *
      * @param fields no field of the type file or json, and no computed one. For a computed one, the server refuses the
      *     write, and the function has already run
@@ -289,9 +290,10 @@ public final class Client implements AutoCloseable {
         // The caller can change the list while the call runs.
         List<Change> all = List.copyOf(changes);
         Call call = post("write", "/v1/write", writeRequest(all, reason), false, false);
-        Answer answer = keys.send(call, limit, start);
-        return written("write", answer.body(),
-                () -> Answers.written(answer.body(), all.size(), answer.isReplayed(), answer.requestId()));
+        // Java makes the reader before the write is sent, so an error in this step cannot hide the result.
+        Function<Answer, WriteResult> reader = answer ->
+                Answers.written(answer.body(), all.size(), answer.isReplayed(), answer.requestId());
+        return written("write", keys.send(call, limit, start), reader);
     }
 
     /** Checks the changes and shows what they would do. It saves nothing. */
@@ -363,6 +365,7 @@ public final class Client implements AutoCloseable {
      * @return the number of the change in the history, as {@link WriteResult#change()}
      */
     public long uploadFile(FilePlace place, NewFile file) {
+        Moment start = keys.clock.get();
         String target = target(place);
         Values.checkFileName(file.name());
         if (file.content().length > MAX_FILE) {
@@ -373,9 +376,10 @@ public final class Client implements AutoCloseable {
         if (type.length() > MAX_TYPE || !MEDIA_TYPE.matcher(type).matches()) {
             throw refuse("the media type is not valid");
         }
-        Answer answer = transport.send(new Call("upload", "PUT", target, file.content(), type,
-                Values.encode(file.name()), Transport.JSON, MAX_RESPONSE, true, false, false, false));
-        return written("upload", answer.body(), () -> Answers.uploaded(answer.body()));
+        Call call = new Call("upload", "PUT", target, file.content(), type,
+                Values.encode(file.name()), Transport.JSON, MAX_RESPONSE, true, false, false, false);
+        Function<Answer, Long> reader = answer -> Answers.uploaded(answer.body());
+        return written("upload", keys.sendOnce(call, transport.limitOf(call), start), reader);
     }
 
     /**
@@ -398,9 +402,10 @@ public final class Client implements AutoCloseable {
 
     /** Makes a complete copy on the server. It needs a token with the role admin. */
     public Backup backup() {
-        Answer answer = transport.send(new Call("backup", "POST", "/v1/backup", NOTHING, "", "", Transport.JSON,
-                MAX_RESPONSE, false, false, false, false));
-        return written("backup", answer.body(), () -> Answers.backup(answer.body(), answer.requestId()));
+        Call call = new Call("backup", "POST", "/v1/backup", NOTHING, "", "", Transport.JSON,
+                MAX_RESPONSE, false, false, false, false);
+        Function<Answer, Backup> reader = answer -> Answers.backup(answer.body(), answer.requestId());
+        return written("backup", keys.sendOnce(call, transport.limitOf(call), keys.clock.get()), reader);
     }
 
     /** Returns while the server runs, and throws an error when it does not. It does not send the token. */
@@ -456,11 +461,15 @@ public final class Client implements AutoCloseable {
     }
 
     /** Reads the answer to a call that can have saved something. */
-    static <T> T written(String operation, byte[] body, Supplier<T> answer) {
+    static <T> T written(String operation, Answer answer, Function<Answer, T> reader) {
         try {
-            return read(operation, body, answer);
-        } catch (LobsterException.Protocol e) {
+            return read(operation, answer.body(), () -> reader.apply(answer));
+        } catch (OutOfMemoryError e) {
+            throw e;
+        } catch (LobsterException e) {
             throw e.asUnknownOutcome();
+        } catch (RuntimeException | Error e) {
+            throw Transport.defect(operation, e).asUnknownOutcome();
         }
     }
 }

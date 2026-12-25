@@ -350,7 +350,8 @@ final class SecurityTest {
                 src/example/java/QueryExample.java src/example/java/WriteExample.java
                 src/main/java/Address.java src/main/java/Answers.java
                 src/main/java/Client.java src/main/java/Connections.java src/main/java/Edit.java
-                src/main/java/JsonReader.java src/main/java/RecordView.java
+                src/main/java/JsonReader.java src/main/java/Pending.java src/main/java/RecordView.java
+                src/test/java/CallerTest.java
                 src/main/java/LobsterException.java src/main/java/Transport.java src/main/java/Types.java
                 src/main/java/Values.java src/main/java/Watch.java src/main/java/Wire.java
                 src/main/java/WriteKeys.java src/test/java/KeysServerTest.java src/test/java/KeysTest.java

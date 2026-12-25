@@ -23,6 +23,8 @@ final class Watch implements AutoCloseable {
     private long phaseEnd = Long.MAX_VALUE;
     private Socket socket;
     private End end = End.NONE;
+    /** The server can have a part of a request of this call. Only the thread of the call uses this. */
+    boolean isSent;
 
     /**
      * Starts the time of a call.
@@ -55,7 +57,7 @@ final class Watch implements AutoCloseable {
     /** Looks at the time now, and returns why the call must end. */
     synchronized End look() {
         if (end == End.NONE) {
-            if (caller.isInterrupted()) {
+            if (isInterrupted()) {
                 end = End.INTERRUPT;
             } else if (left() == 0) {
                 end = End.TIME;
@@ -70,6 +72,24 @@ final class Watch implements AutoCloseable {
             socket = null;
         }
         return end;
+    }
+
+    /** The thread can be of a class of the program. An error in its method must not stop the time limit. */
+    private boolean isInterrupted() {
+        try {
+            return caller.isInterrupted();
+        } catch (RuntimeException | Error e) {
+            return false;
+        }
+    }
+
+    /** Keeps the interruption for the caller. An error in the method of its thread must not hide a result. */
+    static void interruptAgain() {
+        try {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException | Error e) {
+            // The call ends as it would without this error.
+        }
     }
 
     /** Closes this connection when the call must end. */

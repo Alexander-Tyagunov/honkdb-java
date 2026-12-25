@@ -6,6 +6,7 @@ import static io.github.alexandertyagunov.lobsterdb.Tests.fails;
 import static io.github.alexandertyagunov.lobsterdb.Tests.isTrue;
 
 import io.github.alexandertyagunov.lobsterdb.Tests.Test;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -200,11 +201,46 @@ final class TlsTest {
 
     @Test
     static void sdk01_NoPlainTextOnATlsClient() throws Exception {
-        try (FakeServer fake = FakeServer.sending(FakeServer.text("ok"));
-                Client client = new Client("https://127.0.0.1:" + fake.port(), TOKEN)) {
-            fails(LobsterException.Connection.class, "plain server", client::describe);
+        try (FakeServer fake = FakeServer.sending(FakeServer.text("ok"))) {
+            LobsterException error = null;
+            try (Client client = new Client("https://127.0.0.1:" + fake.port(), TOKEN)) {
+                client.describe();
+            } catch (LobsterException e) {
+                error = e;
+            }
+            isTrue("a connection came", fake.connections.get() > 0);
+            isTrue("all connections ended", fake.ended.tryAcquire(fake.connections.get(), 10, TimeUnit.SECONDS));
+            for (byte[] bytes : fake.firstBytes) {
+                // The messages do not have the bytes, because these could have the token.
+                isTrue("the first byte is that of a TLS handshake", bytes.length > 0 && bytes[0] == 0x16);
+                String text = new String(bytes, StandardCharsets.ISO_8859_1);
+                isTrue("the token is not in the bytes", !text.contains(TOKEN));
+                for (String method : List.of("GET ", "POST ", "PUT ", "HEAD ", "CONNECT ")) {
+                    isTrue("no plain HTTP in the bytes", !text.contains(method));
+                }
+            }
             equal("requests", 0, fake.requests.get());
+            isTrue("the call fails", error instanceof LobsterException.Connection);
         }
+    }
+
+    /** The random bytes of a TLS handshake can have a line feed, one other byte and a line feed. */
+    @Test
+    static void bytesOfTlsAreNoRequest() throws Exception {
+        for (String text : List.of("\u0016\u0003\u0001\0\u0040\u0001\0\0\u003c\u0003\u0003ab\nc\nde",
+                "GET / HTTP/1.1\n\n", "GET /\r\n\r\n", "GET / HTTP/1.1\r\nHost: a\r\nx\n")) {
+            try {
+                FakeServer.read(new ByteArrayInputStream(text.getBytes(StandardCharsets.ISO_8859_1)));
+            } catch (IOException e) {
+                continue;
+            }
+            throw new AssertionError("the server of the tests took other bytes for a request");
+        }
+        String plain = "GET /v1/info HTTP/1.1\r\nHost: a\r\n\r\n";
+        FakeServer.Request request =
+                FakeServer.read(new ByteArrayInputStream(plain.getBytes(StandardCharsets.ISO_8859_1)));
+        equal("a real request", "GET /v1/info a", request.method() + " " + request.target() + " "
+                + request.header("host"));
     }
 
     /** The server accepts the connection and then says nothing, so only the handshake waits. */

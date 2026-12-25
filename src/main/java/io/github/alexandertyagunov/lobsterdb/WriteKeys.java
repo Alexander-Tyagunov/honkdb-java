@@ -6,8 +6,6 @@ import io.github.alexandertyagunov.lobsterdb.Transport.Call;
 import io.github.alexandertyagunov.lobsterdb.Transport.Failure;
 import io.github.alexandertyagunov.lobsterdb.Transport.Outcome;
 import java.util.Base64;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -55,7 +53,7 @@ final class WriteKeys {
     /** Null when the client has to ask. A test can make it older. */
     Support support;
     /** A question that several writes wait for, or null. */
-    private CompletableFuture<Long> reading;
+    private Pending<Long> reading;
 
     WriteKeys(Transport transport, boolean isOn) {
         this.transport = transport;
@@ -75,10 +73,12 @@ final class WriteKeys {
      */
     Answer send(Call call, long limit, Moment start) {
         if (!isOn) {
-            return transport.send(call, limit);
+            return sendOnce(call, limit, start);
         }
         long end = System.nanoTime() + limit;
-        checkTime(call, start);
+        if (isOver(call, start)) {
+            throw new LobsterException.Timeout(Facts.of(call.operation()), "the time is over, nothing was sent");
+        }
         long life;
         try {
             life = life(end);
@@ -86,12 +86,15 @@ final class WriteKeys {
             throw e.asNotSent(call.operation());
         }
         String key = life > 0 ? newKey() : "";
-        checkTime(call, start);
         Moment first = clock.get();
+        // The longest time between the first try and this one. The first try has no such limit.
+        long most = -1;
         // The first error after which the write can be saved. Then only a clear 200 is a success.
         LobsterException open = null;
         for (int attempt = 1; ; attempt++) {
-            Outcome outcome = transport.attempt(call, key, left(end), attempt > 1);
+            long limitOfTry = most;
+            Outcome outcome = transport.attempt(call, key, left(end), attempt > 1,
+                    () -> limitOfTry < 0 ? isOver(call, start) : isLate(call, start, first, limitOfTry));
             if (outcome instanceof Answer answer) {
                 return answer;
             }
@@ -105,11 +108,24 @@ final class WriteKeys {
                 forget();
             }
             // An answer with a status had the right check value, so it is for this request.
-            if (key.isEmpty() || error.status() != 0 || failure.again() == Transport.NEVER
-                    || attempt == Transport.MAX_ATTEMPTS || !canSendAgain(end, first, life, attempt)) {
+            boolean canRepeat = !key.isEmpty() && error.status() == 0 && failure.again() != Transport.NEVER
+                    && attempt < Transport.MAX_ATTEMPTS;
+            long lifeNow = canRepeat ? lifeNow(end, attempt) : 0;
+            if (lifeNow == 0) {
                 throw open == null ? error : open;
             }
+            // Half of the time of the server is a second limit, for one that forgets keys early.
+            most = Math.min(life, lifeNow) / 2;
         }
+    }
+
+    /** Sends a call that can save something, one time and without a key. The parameters are those of send. */
+    Answer sendOnce(Call call, long limit, Moment start) {
+        Outcome outcome = transport.attempt(call, "", limit, false, () -> isOver(call, start));
+        if (outcome instanceof Answer answer) {
+            return answer;
+        }
+        throw ((Failure) outcome).error();
     }
 
     private static long left(long end) {
@@ -117,31 +133,39 @@ final class WriteKeys {
     }
 
     /**
-     * Throws an error when the time of the call is over. The timers can stop while the computer sleeps, so this also
-     * looks at the other clock. When that one went back, only the steady clock counts.
+     * Tells if the time of the call is over. The timers can stop while the computer sleeps, so this looks at two
+     * clocks. When that of the computer went back, only the steady one counts.
      */
-    private void checkTime(Call call, Moment start) {
-        if (start.passed(clock.get()) >= transport.callLimit) {
-            throw new LobsterException.Timeout(Facts.of(call.operation()), "the time is over, nothing was sent");
-        }
+    private boolean isOver(Call call, Moment start) {
+        return isOver(call, start, clock.get());
     }
 
-    /** Waits, asks the server if it still keeps keys, and then looks at the time. */
-    private boolean canSendAgain(long end, Moment first, long life, int attempt) {
+    private boolean isOver(Call call, Moment start, Moment now) {
+        return start.passed(now) >= transport.limitOf(call);
+    }
+
+    /** Tells if a repeat comes too late for the call, too long after the first try, or if this is not clear. */
+    private boolean isLate(Call call, Moment start, Moment first, long most) {
+        Moment now = clock.get();
+        return isOver(call, start, now) || first.isAfter(now) || first.passed(now) > most;
+    }
+
+    /** Waits, and then asks the server how long it keeps a key now. It returns 0 when no other try can follow. */
+    private long lifeNow(long end, int attempt) {
         try {
             long delay = TimeUnit.MILLISECONDS.toNanos(
                     ThreadLocalRandom.current().nextLong(Transport.FIRST_DELAY << attempt));
             TimeUnit.NANOSECONDS.sleep(Math.min(delay, left(end)));
-            long lifeNow = read(end);
-            Moment now = clock.get();
-            return !first.isAfter(now) && lifeNow > 0 && first.passed(now) <= Math.min(life, lifeNow) / 2
-                    && left(end) > 0;
+            long life = read(end);
+            return left(end) > 0 ? life : 0;
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        } catch (RuntimeException e) {
-            // The write is open, and its error is the one that counts.
-            return false;
+            Watch.interruptAgain();
+            return 0;
+        } catch (OutOfMemoryError e) {
+            throw e;
+        } catch (RuntimeException | Error e) {
+            // The write is perhaps open, and its error is the one that counts.
+            return 0;
         }
     }
 
@@ -153,8 +177,9 @@ final class WriteKeys {
     /** Returns how long the server keeps a key. Writes that start together ask one time. */
     private long life(long end) {
         while (true) {
-            CompletableFuture<Long> question;
-            boolean isFirst;
+            // Made before the lock, so no error can come between the lock and the answer to the others.
+            Pending<Long> own = new Pending<>();
+            Pending<Long> question;
             synchronized (this) {
                 if (support != null) {
                     Moment now = clock.get();
@@ -163,48 +188,44 @@ final class WriteKeys {
                     }
                     support = null;
                 }
-                isFirst = reading == null;
-                if (isFirst) {
-                    reading = new CompletableFuture<>();
+                if (reading == null) {
+                    reading = own;
                 }
                 question = reading;
             }
-            if (isFirst) {
-                return ask(question, end);
+            if (question == own) {
+                // This one asks for all writes that wait.
+                Long life = null;
+                Throwable failure = null;
+                try {
+                    life = read(end);
+                    return life;
+                } catch (Throwable e) {
+                    failure = e;
+                    throw e;
+                } finally {
+                    synchronized (this) {
+                        reading = null;
+                    }
+                    own.end(life, failure);
+                }
             }
             try {
-                return question.get(left(end), TimeUnit.NANOSECONDS);
+                if (question.hasValue(left(end))) {
+                    return question.value();
+                }
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                Watch.interruptAgain();
                 throw new LobsterException.Timeout(Facts.of("info"), "the thread was interrupted");
             } catch (TimeoutException e) {
                 throw new LobsterException.Timeout(Facts.of("info"), "there was no answer in time");
-            } catch (ExecutionException e) {
-                // The time limit or the interruption of another call says nothing about this one.
-                boolean isOwn = e.getCause() instanceof LobsterException.Timeout timeout && timeout.status() == 0;
-                if (e.getCause() instanceof LobsterException error && !isOwn) {
-                    throw error;
-                }
+            }
+            // The time limit or the interruption of another call says nothing about this one.
+            boolean isOwn = question.error() instanceof LobsterException.Timeout timeout && timeout.status() == 0;
+            if (question.error() instanceof LobsterException error && !isOwn) {
+                throw error;
             }
         }
-    }
-
-    /** Asks the server for all writes that wait. */
-    private long ask(CompletableFuture<Long> question, long end) {
-        try {
-            long life = read(end);
-            endQuestion();
-            question.complete(life);
-            return life;
-        } catch (Throwable e) {
-            endQuestion();
-            question.completeExceptionally(e);
-            throw e;
-        }
-    }
-
-    private synchronized void endQuestion() {
-        reading = null;
     }
 
     private synchronized void forget() {
