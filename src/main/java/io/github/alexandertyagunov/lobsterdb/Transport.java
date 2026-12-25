@@ -40,10 +40,12 @@ final class Transport implements AutoCloseable {
     /** The question if the server is busy, so this answer is not a reason for another try. */
     static final String READY = "/readyz";
     private static final String NOT_FROM_API = "the answer does not come from the API of LobsterDB";
+    private static final String LOOK_AT_DATA = "this version of the client does not know the code. Look at what is "
+            + "saved before you send the write again";
 
     /**
-     * The codes in the API contract after which a write saved nothing. A code of a later server can mean something
-     * else.
+     * The codes in the API contract after which a write saved nothing. After a code of a later server, the
+     * write can be saved.
      */
     static final Set<String> KNOWN_CODES = Set.of(
             "backup_running", "broken_link", "busy", "check_failed", "cursor_expired", "disk_full", "forbidden",
@@ -385,13 +387,13 @@ final class Transport implements AutoCloseable {
                 // Without a code, the error is not one of the API.
             }
         }
-        // Only an answer of the API with a code tells that a write saved nothing. A proxy can send each of these
-        // after it passed the request on.
-        boolean hasCode = !facts.code().isEmpty();
-        boolean savedNothing = hasCode && (status < 500 || status == 503 || status == 507);
-        boolean isUnclear = savedNothing && !call.isRead && !KNOWN_CODES.contains(facts.code());
-        LobsterException error = error(
-                facts, !hasCode ? NOT_FROM_API : isUnclear ? LobsterException.LOOK_AT_DATA : "");
+        // Only an answer of the API with a known code tells that a write saved nothing. A proxy can send each of
+        // these after it passed the request on.
+        String code = facts.code();
+        boolean isKnown = KNOWN_CODES.contains(code);
+        boolean savedNothing = isKnown && (status < 500 || status == 503 || status == 507);
+        boolean isLater = !call.isRead && !isKnown && !code.equals("internal");
+        LobsterException error = error(facts, code.isEmpty() ? NOT_FROM_API : isLater ? LOOK_AT_DATA : "");
         if (!savedNothing && !call.isRead) {
             return new Failure(error.asUnknownOutcome(), NEVER);
         }

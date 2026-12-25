@@ -183,9 +183,7 @@ final class SecurityTest {
                 LobsterException copy = (LobsterException) in.readObject();
                 equal("a copy", List.of("some_code", "", "", -1),
                         List.of(copy.code(), copy.serverMessage(), copy.serverHint(), copy.start()));
-                Class<? extends LobsterException> onWrite =
-                        row.getKey() == 500 ? LobsterException.UnknownOutcome.class : row.getValue();
-                fails(onWrite, "write", () -> client.write(INSERT));
+                noMarks("a write", fails(LobsterException.UnknownOutcome.class, "write", () -> client.write(INSERT)));
             }
         }
         noMarks("transport", new Transport(Address.parse("http://127.0.0.1"), TOKEN, 1, 1, null));

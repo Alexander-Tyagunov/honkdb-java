@@ -309,7 +309,8 @@ final class SchemaTest {
         String advice = "Look at what is saved before you send the write again";
         for (int status : new int[] {400, 403, 408, 409, 429, 503, 507}) {
             for (String code : List.of("some_later_code", "invalid_value")) {
-                String answer = answer(status, "application/json", "", "{\"error\":{\"code\":\"" + code + "\"}}");
+                String answer = answer(status, "application/json", "Lobster-Request-Id: " + ID + "\r\n",
+                        "{\"error\":{\"code\":\"" + code + "\"}}");
                 boolean isNew = !code.equals("invalid_value");
                 try (FakeServer fake = FakeServer.sending(answer); Client client = new Client(fake.address(), TOKEN)) {
                     try {
@@ -317,16 +318,16 @@ final class SchemaTest {
                         throw new AssertionError("no error");
                     } catch (LobsterException e) {
                         isTrue(status + ": " + e.getMessage(), e.getMessage().endsWith(advice) == isNew);
-                        equal("code", code, e.code());
-                        equal("a request error", status == 400 || status == 409, e.getClass() == REQUEST);
-                        isTrue("it claims that nothing was saved",
-                                !isNew || !e.withNothingSaved().getMessage().contains("nothing was saved"));
+                        equal("code, request ID", List.of(code, ID), List.of(e.code(), e.requestId()));
+                        equal("unknown outcome", isNew, e instanceof LobsterException.UnknownOutcome);
+                        equal("a request error", !isNew && (status == 400 || status == 409), e.getClass() == REQUEST);
                     }
                     try {
                         client.dryRun(INSERT);
                         throw new AssertionError("no error");
                     } catch (LobsterException e) {
-                        isTrue("a dry run: " + e.getMessage(), !e.getMessage().contains(advice));
+                        isTrue("a dry run: " + e.getMessage(), !e.getMessage().contains(advice)
+                                && !(e instanceof LobsterException.UnknownOutcome));
                     }
                     equal("requests", 2, fake.requests.get());
                 }

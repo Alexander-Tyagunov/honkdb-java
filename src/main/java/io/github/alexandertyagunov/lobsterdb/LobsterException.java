@@ -17,10 +17,6 @@ import java.util.StringJoiner;
 public abstract sealed class LobsterException extends RuntimeException {
     private static final long serialVersionUID = 1;
 
-    /** The reason after a write with a code that a later server has. */
-    static final String LOOK_AT_DATA = "this version of the client does not know the code. Look at what is saved "
-            + "before you send the write again";
-
     private final String operation;
     private final int status;
     private final String code;
@@ -172,9 +168,6 @@ public abstract sealed class LobsterException extends RuntimeException {
 
     /** Adds this fact to an error that does not tell it. */
     LobsterException withNothingSaved() {
-        if (reason.equals(LOOK_AT_DATA)) {
-            return this;
-        }
         String all = reason + (reason.isEmpty() ? "" : ", ") + "nothing was saved";
         if (this instanceof Timeout) {
             return new Timeout(new Facts(operation, status, code, requestId, text()), all);

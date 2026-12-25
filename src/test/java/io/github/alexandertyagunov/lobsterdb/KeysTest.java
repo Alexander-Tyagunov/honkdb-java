@@ -211,8 +211,10 @@ final class KeysTest {
                 Map.entry("error 403 not_allowed", LobsterException.Auth.class),
                 Map.entry("error 429 busy", LobsterException.Busy.class),
                 Map.entry("error 503 busy", LobsterException.Busy.class),
-                Map.entry("error 507 full", LobsterException.Server.class),
+                Map.entry("error 507 disk_full", LobsterException.Server.class),
                 Map.entry("error 500 internal", UnknownOutcome.class), Map.entry("error 502 -", UnknownOutcome.class),
+                Map.entry("error 409 some_later_code", UnknownOutcome.class),
+                Map.entry("error 503 some_later_code", UnknownOutcome.class),
                 Map.entry("error 307 other", UnknownOutcome.class), Map.entry("extra", UnknownOutcome.class));
         for (var row : kinds.entrySet()) {
             String step = row.getKey();

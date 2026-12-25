@@ -34,5 +34,5 @@ The first version of the client, for LobsterDB 0.2.0 or later and version 1 of i
   `file_hash_mismatch`.
 - `info`: the version of the server and the changes of the schema that it can do.
 - `other` of a write and a dry run has the members of the answer that this version does not read.
-- After a write with a code that this version does not know, the error does not claim that nothing was saved.
+- After a write, a code that this version does not know gives `UnknownOutcome` with every status.
 - A dry run without a readable answer is `UnknownOutcome`.
