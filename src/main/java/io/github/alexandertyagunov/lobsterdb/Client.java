@@ -360,10 +360,10 @@ public final class Client implements AutoCloseable {
         // The caller can change the list while the call runs.
         List<Change> all = List.copyOf(changes);
         Call call = post("write", "/v1/write", writeRequest(all, reason), false, false);
-        boolean addsFields = hasAddFields(all);
+        Answers.Asked asked = Answers.Asked.by(all);
         // Java makes the reader before the write is sent, so an error in this step cannot hide the result.
         Function<Answer, WriteResult> reader = answer -> Answers.written(
-                answer.body(), all.size(), addsFields, answer.isReplayed(), answer.requestId());
+                answer.body(), asked, answer.isReplayed(), answer.requestId());
         return written("write", sending("write", () -> keys.send(call, limit, start)), reader);
     }
 
@@ -380,11 +380,7 @@ public final class Client implements AutoCloseable {
             throw notLobster("dry run").asUnknownOutcome();
         }
         return read("dry run", answer.body(),
-                () -> Answers.dryRun(answer.body(), hasAddFields(all), answer.requestId()));
-    }
-
-    private static boolean hasAddFields(List<Change> changes) {
-        return changes.stream().anyMatch(change -> change.operation.equals(Change.ADD_FIELDS));
+                () -> Answers.dryRun(answer.body(), Answers.Asked.by(all), answer.requestId()));
     }
 
     private static Map<String, Object> writeRequest(List<Change> changes, String reason) {
@@ -407,6 +403,9 @@ public final class Client implements AutoCloseable {
                 }
                 if ("fill".equals(name) && change.operation.equals(Change.ADD_FIELDS) && Values.isWrongFill(value)) {
                     throw refuse(Change.WRONG_FILL);
+                }
+                if (Change.REUSE_NAMES.equals(name) && !Values.hasNames(value)) {
+                    throw refuse(Change.NO_NAMES);
                 }
                 written.put(name, value);
             });

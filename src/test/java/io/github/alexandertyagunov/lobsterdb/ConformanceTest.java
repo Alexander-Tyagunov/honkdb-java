@@ -378,7 +378,7 @@ final class ConformanceTest {
 
     /**
      * Compares the codes after which a write saved nothing with x-known-codes in openapi.yaml. After "internal", the
-     * server does not know what it saved.
+     * server does not know what it saved, and after "saved_answer_unavailable" the write is saved.
      */
     @Test
     static void knownCodesOfTheContract() throws Exception {
@@ -394,6 +394,7 @@ final class ConformanceTest {
         }
         Set<String> want = new TreeSet<>(Transport.KNOWN_CODES);
         isTrue("internal is not one of the client", want.add("internal"));
+        isTrue("a saved write is not one of them", want.add(Transport.SAVED_CODE));
         equal("codes", want, codes);
     }
 

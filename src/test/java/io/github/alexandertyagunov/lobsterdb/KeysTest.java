@@ -494,7 +494,10 @@ final class KeysTest {
             server.onWrite = caller::interrupt;
             isOpen("interrupted", () -> client.write(INSERT));
             isTrue("the thread stays interrupted", Thread.interrupted());
-            equal("writes and saved", List.of(1, 1), List.of(server.writes.size(), server.saved.get()));
+            // The interruption comes before the server saves, so this waits for the end of the write there.
+            synchronized (server) {
+                equal("writes and saved", List.of(1, 1), List.of(server.writes.size(), server.saved.get()));
+            }
         }
     }
 
@@ -588,6 +591,38 @@ final class KeysTest {
                 Client off = Client.builder("https://db.example.com", TOKEN).writeKeys(false).build()) {
             equal("the option", List.of(WriteKeys.IS_DEFAULT, true, false),
                     List.of(client.keys.isOn, on.keys.isOn, off.keys.isOn));
+        }
+    }
+
+    /** The code tells that an earlier try saved the write, so it ends the tries and is no other error. */
+    @Test
+    static void savedAnswerUnavailable() throws Exception {
+        String saved = "error 409 " + Transport.SAVED_CODE;
+        for (String[] steps : new String[][] {{saved}, {"lost", saved}, {"lost", "lost", saved}}) {
+            try (KeyServer server = new KeyServer(WITH_KEYS, steps); Client client = server.client()) {
+                var error = fails(LobsterException.SavedAnswerUnavailable.class, "saved", () -> client.write(INSERT));
+                equal("the error", "write: status 409: " + Transport.SAVED_CODE
+                        + ": the write is saved, but its answer cannot be shown. Do not send it again",
+                        error.getMessage());
+                server.want("saved", steps.length, steps.length, Math.min(steps.length - 1, 1));
+            }
+        }
+        for (int status : new int[] {400, 403, 503}) {
+            try (KeyServer server = new KeyServer(WITH_KEYS, "error " + status + " " + Transport.SAVED_CODE);
+                    Client client = server.client()) {
+                fails(UnknownOutcome.class, "status " + status, () -> client.write(INSERT));
+            }
+        }
+        for (String info : List.of(WITH_KEYS, WITHOUT_KEYS)) {
+            try (KeyServer server = new KeyServer(info, saved); Client client = server.client(info == WITHOUT_KEYS)) {
+                fails(UnknownOutcome.class, "without a key", () -> client.write(INSERT));
+            }
+        }
+        for (String step : List.of("400 same_name", "403 owner_only", "409 name_retired", "422 too_many_renames")) {
+            try (KeyServer server = new KeyServer(WITH_KEYS, "lost", "error " + step);
+                    Client client = server.client()) {
+                fails(UnknownOutcome.class, step, () -> client.write(INSERT));
+            }
         }
     }
 }

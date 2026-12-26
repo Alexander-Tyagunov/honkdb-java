@@ -268,7 +268,7 @@ final class ProcessTest {
                 String record = "{\"collection\":\"a\",\"id\":\"1\",\"before\":null,\"after\":" + fields + "}}";
                 byte[] body = ("{\"more\":0,\"types\":{\"a\":{}},\"records\":[" + record
                         + ("," + record).repeat(records - 1) + "]}").getBytes(StandardCharsets.US_ASCII);
-                check(records + " records", records == 99, () -> Answers.dryRun(body, false, ""));
+                check(records + " records", records == 99, () -> Answers.dryRun(body, Answers.Asked.by(List.of()), ""));
             }
         }
 
