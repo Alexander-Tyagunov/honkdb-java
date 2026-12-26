@@ -185,6 +185,7 @@ public final class Loads {
         private Map<String, Json> other = new LinkedHashMap<>();
 
         Answer(byte[] body, Sent sent, boolean isReplayed) {
+            boolean[] isUntold = {isReplayed};
             refs = sent.labels.isEmpty() ? Optional.of(Map.of()) : Optional.empty();
             Answers.object(body, in -> name -> {
                 switch (name) {
@@ -194,18 +195,16 @@ public final class Loads {
                     case "inserted" -> inserted = in.count();
                     case "updated" -> updated = in.count();
                     case "deleted" -> deleted = in.count();
-                    case "refs" -> {
-                        Map<String, Long> ids = ids(in, sent.labels);
-                        if (!isReplayed) {
-                            refs = Optional.of(ids);
-                        }
-                    }
-                    case "refs_complete" -> in.bool();
+                    case "refs" -> refs = Optional.of(ids(in, sent.labels));
+                    case "refs_complete" -> isUntold[0] |= !in.bool();
                     case "roles_changed" ->
                             roles = Optional.of(in.array("roles", Answers.MAX_ENTRIES, JsonReader::string));
                     default -> other.put(name, in.json());
                 }
             });
+            if (isUntold[0] && !sent.labels.isEmpty()) {
+                refs = Optional.empty();
+            }
             other = Collections.unmodifiableMap(other);
             if (inserted != sent.inserts || updated != sent.updates || deleted != sent.deletes) {
                 throw new Wrong();

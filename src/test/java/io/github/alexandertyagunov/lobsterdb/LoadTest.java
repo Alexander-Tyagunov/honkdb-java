@@ -113,6 +113,7 @@ final class LoadTest {
                     ",\"refs\":{\"t2\":\"982\"}", Optional.of(Map.of("t2", 982L)),
                     ",\"refs\":{}", Optional.of(Map.<String, Long>of()),
                     ",\"refs_complete\":false", Optional.<Map<String, Long>>empty(),
+                    ",\"refs_complete\":false,\"refs\":{\"t1\":\"981\"}", Optional.<Map<String, Long>>empty(),
                     "", Optional.<Map<String, Long>>empty()).entrySet()) {
                 next.set(start + row.getKey() + "}");
                 equal("the ids after " + row.getKey(), row.getValue(), client.load(changes).refs());
