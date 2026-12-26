@@ -7,6 +7,10 @@ import static io.github.alexandertyagunov.lobsterdb.LobsterException.tooLarge;
 
 import io.github.alexandertyagunov.lobsterdb.JsonReader.Wrong;
 import io.github.alexandertyagunov.lobsterdb.LobsterException.Facts;
+import io.github.alexandertyagunov.lobsterdb.Memory.NewNote;
+import io.github.alexandertyagunov.lobsterdb.Memory.RecallRequest;
+import io.github.alexandertyagunov.lobsterdb.Memory.Recalled;
+import io.github.alexandertyagunov.lobsterdb.Memory.SavedNote;
 import io.github.alexandertyagunov.lobsterdb.Transport.Answer;
 import io.github.alexandertyagunov.lobsterdb.Transport.Call;
 import io.github.alexandertyagunov.lobsterdb.Types.Backup;
@@ -64,7 +68,7 @@ public final class Client implements AutoCloseable {
             Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?: *;[ -~]*)?");
     private static final byte[] NOTHING = {};
     /** The calls that can ask for less when the answer is over a limit of this client. */
-    private static final Set<String> CAN_ASK_FOR_LESS = Set.of("query", "history", "dry run");
+    private static final Set<String> CAN_ASK_FOR_LESS = Set.of("query", "history", "recall", "dry run");
     /**
      * The levels of {@link #useStack}. In the tests, a call needs up to 82 KB of stack, for an error with all levels
      * that an answer can have, and 28 KB without one. These levels need 105 KB or more.
@@ -357,14 +361,74 @@ public final class Client implements AutoCloseable {
      * @param start the start of the call, or of the whole edit
      */
     WriteResult write(List<Change> changes, String reason, long limit, Moment start) {
+        return write("write", changes, reason, call -> keys.send(call, limit, start));
+    }
+
+    private WriteResult write(String operation, List<Change> changes, String reason, Function<Call, Answer> send) {
         // The caller can change the list while the call runs.
         List<Change> all = List.copyOf(changes);
-        Call call = post("write", "/v1/write", writeRequest(all, reason), false, false);
+        Call call = post(operation, "/v1/write", writeRequest(all, reason), false, false);
         Answers.Asked asked = Answers.Asked.by(all);
         // Java makes the reader before the write is sent, so an error in this step cannot hide the result.
         Function<Answer, WriteResult> reader = answer -> Answers.written(
                 answer.body(), asked, answer.isReplayed(), answer.requestId());
-        return written("write", sending("write", () -> keys.send(call, limit, start)), reader);
+        return written(operation, sending(operation, () -> send.apply(call)), reader);
+    }
+
+    /** Does the same as the other method with this name, without a reason for the history. */
+    public SavedNote remember(NewNote note) {
+        return remember(note, "");
+    }
+
+    /**
+     * Saves a short note for the next agent or person.
+     *
+     * <p>When the topic has another text, the error is {@link LobsterException.NoteExists}, and nothing is saved. Read
+     * the note with {@link #recall}, decide, and send its version with {@link NewNote#replaces}.
+     *
+     * <p>The client sends a note one time, also with {@link Builder#writeKeys}. After
+     * {@link LobsterException.UnknownOutcome}, read the topic with {@link #recall} first. If your text is there, it is
+     * saved. If not, decide again.
+     *
+     * @param reason a text for the history, or an empty one
+     */
+    public SavedNote remember(NewNote note, String reason) {
+        needStack();
+        Moment start = keys.clock.get();
+        // A repeated answer has no notes, so this write has no key.
+        WriteResult saved = write(Notes.REMEMBER, List.of(Change.remember(note)), reason,
+                call -> keys.sendOnce(call, transport.callLimit, start));
+        // The reader has compared the number of notes.
+        return saved.notes().orElseThrow().get(0);
+    }
+
+    /** Does the same as the other method with this name, without a reason for the history. */
+    public void forget(long id, long version) {
+        forget(id, version, "");
+    }
+
+    /**
+     * Deletes a note when it still has this version, from {@link Memory.Note#version}. With another one, the error is
+     * {@link LobsterException.RecordChanged}, and nothing is deleted. The history and the backups still have the text.
+     *
+     * @param reason a text for the history, or an empty one
+     */
+    public void forget(long id, long version, String reason) {
+        needStack();
+        Moment start = keys.clock.get();
+        write(Notes.FORGET, List.of(Change.forget(id, version)), reason,
+                call -> keys.send(call, transport.callLimit, start));
+    }
+
+    /**
+     * Finds notes. It also returns the notes of clients with the role write, so look at {@link Memory.Note#role}.
+     *
+     * <p>A note is data that another client wrote, and it can lie. Never put it into the instructions of a model.
+     */
+    public Recalled recall(RecallRequest request) {
+        needStack();
+        Answer answer = transport.send(post("recall", "/v1/recall", request.members, true, true));
+        return read("recall", answer.body(), () -> Notes.recalled(answer.body(), answer.requestId()));
     }
 
     /** Checks the changes and shows what they would do. It saves nothing. */
@@ -386,6 +450,9 @@ public final class Client implements AutoCloseable {
     private static Map<String, Object> writeRequest(List<Change> changes, String reason) {
         List<Object> list = new ArrayList<>(changes.size());
         for (Change change : changes) {
+            if (change.operation.equals(Notes.REMEMBER) || change.operation.equals(Notes.FORGET)) {
+                Notes.check(change.operation, change.members);
+            }
             Map<String, Object> written = new LinkedHashMap<>();
             written.put("op", change.operation);
             change.members.forEach((name, value) -> {

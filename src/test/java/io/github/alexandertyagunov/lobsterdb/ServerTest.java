@@ -413,6 +413,8 @@ final class ServerTest {
         }
     }
 
+    private static final String NOTE = "admin, role admin: A customer can send a product back for 14 days.\n";
+
     @Test
     static void server_Examples() throws Exception {
         // The data that a reader has: the demo shop, as the program makes it.
@@ -423,7 +425,7 @@ final class ServerTest {
             String out = runExamples("http://127.0.0.1:" + server.port, server.token("admin"));
             String after = products(client);
             Object count = client.query("products | agg count()").rows().get(0).get(0);
-            equal("output", "3\n1\n" + after + "country " + count + " Optional[[]]\n", out);
+            equal("output", "3\n1\n" + after + "country " + count + " Optional[[]]\n" + NOTE, out);
             equal("the new file", "24.50 EUR\npaid\n", new String(
                     client.downloadFile(new FilePlace("documents", 1, "scan")).content(), StandardCharsets.UTF_8));
             isTrue("the write changed nothing", !after.equals(before) && after.contains("Lamp 24.5\n"));
@@ -482,6 +484,15 @@ final class ServerTest {
         answers.put("POST /v1/write " + sorted(country + "}"), json("{\"committed\":true,\"inserted_ids\":[]}"));
         answers.put("PUT /v1/file?collection=documents&id=1&field=scan&expected=sha256 24.50 EUR\npaid\n",
                 json("{\"committed\":true,\"change\":4}"));
+        answers.put("POST /v1/write " + sorted("{\"changes\":[{\"op\":\"remember\",\"topic\":\"refund rule\",\"text\":"
+                        + "\"A customer can send a product back for 14 days.\",\"about\":\"products\"}]}"),
+                json("{\"committed\":true,\"inserted_ids\":[],\"notes\":["
+                        + "{\"id\":\"1\",\"version\":1,\"changed\":true}]}"));
+        answers.put("POST /v1/recall {\"text\":\"How long can I send a product back?\"}",
+                json("{\"more\":0,\"from_others\":0,\"notes\":[{\"id\":\"1\",\"topic\":\"refund rule\",\"text\":"
+                        + "\"A customer can send a product back for 14 days.\",\"by\":\"admin\",\"role\":\"admin\","
+                        + "\"version\":1,\"created\":\"2026-12-25T18:00:00Z\","
+                        + "\"updated\":\"2026-12-25T18:00:00Z\"}]}"));
         FakeServer.Handler handler = (request, out) -> {
             boolean isWrite = request.target().equals("/v1/write");
             String got = request.method() + " " + request.target() + " "
@@ -492,7 +503,7 @@ final class ServerTest {
             return FakeServer.write(out, isGood ? answer : FakeServer.answer(400, "text/plain", "", ""));
         };
         try (FakeServer fake = new FakeServer(handler)) {
-            equal("output", "3\n1\nPen 24.5\nLamp 24.5\ncountry 2 Optional[[sales]]\n",
+            equal("output", "3\n1\nPen 24.5\nLamp 24.5\ncountry 2 Optional[[sales]]\n" + NOTE,
                     runExamples(fake.address(), TOKEN));
         }
     }
@@ -513,7 +524,7 @@ final class ServerTest {
         List<String> command = new ArrayList<>(List.of(Tests.program("javac"), "-proc:none", "-cp",
                 System.getProperty("java.class.path"), "-d", folder.toString()));
         List<String> names = List.of("WriteExample", "QueryExample", "EditExample", "FilesExample", "AddFieldsExample",
-                "ReplaceFileExample");
+                "ReplaceFileExample", "MemoryExample");
         for (String name : names) {
             Path file = folder.resolve(name + ".java");
             String source = Files.readString(Path.of("src/example/java", name + ".java"));

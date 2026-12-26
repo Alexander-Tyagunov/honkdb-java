@@ -1,5 +1,7 @@
 package io.github.alexandertyagunov.lobsterdb;
 
+import io.github.alexandertyagunov.lobsterdb.Memory.NewNote;
+import io.github.alexandertyagunov.lobsterdb.Memory.SavedNote;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -325,6 +327,16 @@ public final class Types {
             return new Change("undo", Map.of("change", change));
         }
 
+        /** Saves a note together with other changes. Use {@link Client#remember} for a note alone. */
+        public static Change remember(NewNote note) {
+            return new Change(Notes.REMEMBER, note.members);
+        }
+
+        /** Deletes a note, as {@link Client#forget}. */
+        public static Change forget(long id, long version) {
+            return new Change(Notes.FORGET, Map.of("id", id, "version", version));
+        }
+
         /**
          * Any other operation of the server, such as "create_collection", with its members. A member can also
          * be a {@link List} or a {@link Map}. When the members have "expected", it needs at least one value, as in
@@ -370,6 +382,9 @@ public final class Types {
      *     their earlier values, and the schema stays as it is. It is empty in a repeated answer, which does not tell it
      * @param note after the operations "purge" and "remove_history", a text for the person who erases data, with the
      *     next steps: old copies and backups still have the data
+     * @param notes one entry for each {@link Change#remember}, in their order. It is empty when replayed is true. Then
+     *     the whole write is saved. Do not send it again. Read the notes with {@link Client#recall} if you need their
+     *     ids
      * @param other the members of the answer that this version does not read, by name
      * @param replayed true when an earlier try of this call saved the changes, and its answer was lost. Then defaults
      *     is empty and triggers is null, also when the server added values or ran triggers. See
@@ -380,7 +395,7 @@ public final class Types {
             List<OptionalLong> insertedIds, long change, List<Defaults> defaults, boolean areDefaultsCut, Json triggers,
             Optional<List<AddedField>> addedFields, Optional<List<SecondLink>> secondLinks,
             Optional<List<Renamed>> renamed, Optional<Boolean> schemaKept, Optional<String> note,
-            Map<String, Json> other, boolean replayed, String requestId) {
+            Optional<List<SavedNote>> notes, Map<String, Json> other, boolean replayed, String requestId) {
         @Override
         public String toString() {
             return "WriteResult(change " + change + ", " + insertedIds.size() + " new records)";
@@ -411,6 +426,7 @@ public final class Types {
      * @param olderVersions a text for a person: earlier versions of LobsterDB cannot open the database afterwards
      * @param reuseRisk a text for a person: the risk of {@link Change#reuseNames}
      * @param schemaKept as in {@link WriteResult}, but always told
+     * @param notes one entry for each {@link Change#remember}, in their order. The id of a new note is empty
      * @param other the members of the answer that this version does not read, by name
      * @param requestId finds the call in the log of the server
      */
@@ -418,7 +434,8 @@ public final class Types {
             List<RecordChange> records, long more, Json triggers, Optional<List<AddedField>> addedFields,
             Optional<List<SecondLink>> secondLinks, Optional<List<Renamed>> renamed,
             Optional<List<String>> rolesChanged, Optional<String> outside, Optional<String> olderVersions,
-            Optional<String> reuseRisk, boolean schemaKept, Map<String, Json> other, String requestId) {
+            Optional<String> reuseRisk, boolean schemaKept, Optional<List<SavedNote>> notes, Map<String, Json> other,
+            String requestId) {
         @Override
         public String toString() {
             return "DryRunResult(" + records.size() + " records, " + more + " more)";
@@ -500,9 +517,11 @@ public final class Types {
      *     client does not know
      * @param keyLife how long the server keeps the key of a write, see {@link Client.Builder#writeKeys}. It is 0 when
      *     the server keeps none
+     * @param hasMemory true when the server knows the notes of {@link Client#remember} and {@link Client#recall}
      * @param requestId finds the call in the log of the server
      */
-    public record ServerInfo(String version, List<String> schemaChanges, Duration keyLife, String requestId) {
+    public record ServerInfo(
+            String version, List<String> schemaChanges, Duration keyLife, boolean hasMemory, String requestId) {
         @Override
         public String toString() {
             return "ServerInfo(" + schemaChanges.size() + " schema changes)";

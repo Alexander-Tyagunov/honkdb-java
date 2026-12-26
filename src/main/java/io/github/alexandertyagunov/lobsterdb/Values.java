@@ -34,6 +34,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -177,21 +178,31 @@ final class Values {
 
     /** True for a list with at least one name, and no other value. It is for names to use again. */
     static boolean hasNames(Object value) {
-        if (!(value instanceof Json json)) {
-            return value instanceof List<?> list && !list.isEmpty()
-                    && list.stream().allMatch(name -> name instanceof String text && !text.isBlank());
+        return fits(value, in -> hasNames(in.array(Integer.MAX_VALUE, JsonReader::string)))
+                || value instanceof List<?> list && !list.isEmpty()
+                        && list.stream().allMatch(name -> name instanceof String text && !text.isBlank());
+    }
+
+    static boolean isNull(Object value) {
+        return value == null || value instanceof Json json && json.text().strip().equals("null");
+    }
+
+    /** True for null and for a text without a visible character. */
+    static boolean isBlank(Object value) {
+        if (isNull(value) || value instanceof String text && text.isBlank()) {
+            return true;
         }
+        return fits(value, in -> in.string().isBlank());
+    }
+
+    /** Tests a Json. It is false for another value and for a text that the test cannot read. */
+    static boolean fits(Object value, Predicate<JsonReader> test) {
+        byte[] bytes = value instanceof Json json ? utf8(json.text()) : null;
         try {
-            byte[] bytes = utf8(json.text());
-            return bytes != null && hasNames(JsonReader.read(bytes, JsonReader.MAX_REQUEST_DEPTH,
-                    in -> in.array(Integer.MAX_VALUE, JsonReader::string)));
+            return bytes != null && JsonReader.read(bytes, JsonReader.MAX_REQUEST_DEPTH, test::test);
         } catch (Wrong e) {
             return false;
         }
-    }
-
-    private static boolean isNull(Object value) {
-        return value == null || value instanceof Json json && json.text().strip().equals("null");
     }
 
     /** Accepts only the form of the server for a SHA-256. */

@@ -286,6 +286,18 @@ public abstract sealed class LobsterException extends RuntimeException {
     }
 
     /**
+     * The topic of a note has another text. Nothing was saved. Read the note with {@link Client#recall}, decide, and
+     * send its version with {@link Memory.NewNote#replaces}.
+     */
+    public static final class NoteExists extends Request {
+        private static final long serialVersionUID = 1;
+
+        NoteExists(Facts facts) {
+            super(facts, "the topic has another text. Read it with recall, decide, and send its version with replaces");
+        }
+    }
+
+    /**
      * A record no longer has the values or the file that the write expects. Nothing was saved. Read the record again
      * before you decide what to write.
      */

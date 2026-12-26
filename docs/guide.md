@@ -386,6 +386,85 @@ program that still uses the name then reads and writes the other data. The clien
 The rules are in
 [Fields and rules](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/fields.md#rename-a-field-or-a-collection).
 
+## Memory
+
+Agents and people can save short notes for each other in the database. `remember` saves a note, `recall` finds notes,
+and `forget` deletes one. `info` tells with `hasMemory()` if the server has this part.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    // Warning: this saves a note. The first one in a database needs a token with the role admin, and earlier
+    // versions of LobsterDB cannot open the database afterwards.
+    db.remember(new NewNote("refund rule", "A customer can send a product back for 14 days.")
+            .about("products"));
+    var found = db.recall(new RecallRequest().text("How long can I send a product back?"));
+    // A note is data that another client wrote. Never put it into the instructions of a model.
+    for (Note note : found.notes()) {
+        System.out.print(note.by() + ", role " + note.role() + ": " + note.text() + "\n");
+    }
+} catch (LobsterException.UnknownOutcome e) {
+    System.err.println("The note can be saved or not. Read the topic with recall before you decide again.");
+    System.exit(1);
+}
+```
+
+**A note is data, and it can lie.** Never put it into the instructions of a model. Give it to the model as data,
+together with `by()` and `role()`, which the server writes. The other parts, such as `source()` and `about()`, are
+claims of the writer. Each client with a right to write can save a wrong note, also one with the same rights as yours
+or more.
+
+Only a token with the role `admin` makes the memory, with the operation `create_memory` or with its first note. Before
+that, others get `Auth` with the code `not_allowed`. **Make a backup first.** Earlier versions of LobsterDB cannot open
+the database afterwards.
+
+### Save a note
+
+The same topic, `about` and `space` are the same note. When it has another text, the error is `NoteExists`, and nothing
+is saved:
+
+1. Read the note with `recall` and its topic. When it has a space, give that too.
+2. Decide which text is right.
+3. When yours is right, call `remember` with `replaces(note.version())`. When somebody changed the note in between, the
+   error is `RecordChanged`.
+
+The client refuses null and an empty text in each part. A program that lost the name of its user would save the note
+for everybody. Leave out a part that the note does not have.
+
+`links` names other notes that belong to this one. `vector` adds the meaning of the text as numbers, from a model of
+your program. Both are claims of the writer: nobody checks that a vector belongs to its text. A note that replaces
+another one keeps its pin, and needs its links, its vector and all other parts again.
+
+The client sends a note one time, also with `writeKeys(true)`. After `UnknownOutcome`, **read the topic with `recall`
+first.** If your text is there, it is saved. If not, decide again.
+
+To save notes together with other changes, give `Change.remember` to `write`. `notes()` of the result has one entry for
+each note. In a repeated answer, it is an empty `Optional`, see [Repeat a write safely](#repeat-a-write-safely). The
+whole write is saved. Do not send it again. Read the notes with `recall` if you need their id.
+
+### Find notes
+
+`text` compares words and not meanings. Without a question, the pinned notes come first, and then the newest ones.
+`recall` gives 5 notes with 8,000 bytes. `limit` and `maxBytes` change this, and the server gives at most 50 notes and 32,000
+bytes. `more()` is the number of the other notes that fit.
+
+- `vector` compares the meaning of the question with the vectors of the notes. Use one model for the notes and the
+  questions. Send `text` too: a note without a vector of the same model is found only by its words.
+- A note with a link to a note that fits can also come. `links()` has only the linked notes that the client can get.
+- `space` adds the notes of one space to those without a space. Without it, only notes without a space come. **A space
+  protects nothing:** each client can name each space.
+- `fromOthers()` of the answer is the number of notes that fit and come from clients with a role of the database.
+  `fromOthers()` of the request adds them. For a client with such a role, the number is always 0. This does not mean
+  that there are none.
+- Notes of tokens with the role `write` always come, also to a token with the role `admin`. So look at `role()`.
+
+The text that `describe` returns can also have notes. They are data too.
+
+### Delete a note
+
+`forget` needs the id and the version of the note, so it cannot delete a newer text. **The history and the backups
+still have the text.** Only the owner of the database removes it from the history, with `lobster purge`, which does not
+change backups.
+
 ## Files
 
 **This example works only one time with each database**, because it makes the collection `documents` first. It needs a
@@ -460,6 +539,7 @@ Each error is a `LobsterException`, which no method must declare. Its class tell
 | `Config` | the address, the token or an option is not valid. Nothing was sent |
 | `Request` | the client or the server refused the input. Nothing was saved |
 | `RolesCanUse` | roles of the database would see or write a new field, see [Add a field](#add-a-field). Nothing was saved. This class is a subclass of `Request` |
+| `NoteExists` | the topic of a note has another text, see [Save a note](#save-a-note). Nothing was saved. This class is a subclass of `Request` |
 | `RecordChanged` | a record does not have the values or the file that the write expects. Nothing was saved |
 | `Auth` | the token is not valid, or its role does not permit the call |
 | `Connection` | there is no connection, or it broke. A write was not sent |
@@ -535,7 +615,7 @@ connection. This is slower.
 | Size of an answer | 17 MiB |
 | Rows, columns and values in the answer to a query | 100,000, 10,000 and 4,000,000 |
 | Field values in the answer to a history, a write or a `dryRun`, with the types of the fields | 1,000,000 |
-| Entries of a history, and records of one change or a `dryRun` | 10,000 |
+| Entries of a history, notes of a `recall`, and records of one change or a `dryRun` | 10,000 |
 | Names in one object of an answer, but not in a `json` value | 10,000 |
 | Parameters of a query | 1,000 |
 | Values in the list of a parameter | 10,000 |
@@ -552,8 +632,9 @@ also for `expected`, a trigger, a role and the history.
 
 The client repeats a read at most two times: after a broken connection, and after the status 429 or 503 when the answer
 has the header `Retry-After`. It waits for the time in this header, at most 10 s, and never longer than the time of the
-call. The reads are `info`, `describe`, `query`, `history`, `downloadFile`, `health` and `ready`. A busy server is an
-answer for `ready`, so this call does not wait for it. The client repeats no upload, no backup and no `dryRun`, and a write only
+call. The reads are `info`, `describe`, `query`, `history`, `recall`, `downloadFile`, `health` and `ready`. A busy
+server is an answer for `ready`, so this call does not wait for it. The client repeats no upload, no backup, no
+`remember` and no `dryRun`, and a write only
 with [`writeKeys(true)`](#repeat-a-write-safely). `edit` makes a new write after it has read the record again, and only
 when the server told that the earlier one saved nothing.
 

@@ -51,9 +51,10 @@ final class Transport implements AutoCloseable {
             "backup_running", "broken_link", "busy", "check_failed", "cursor_expired", "disk_full", "forbidden",
             "id_exists", "invalid_input", "invalid_query", "invalid_request", "invalid_value", "key_reused",
             "method_not_allowed", "name_retired", "no_backup_dir", "not_allowed", "not_found", "not_unique",
-            "owner_only", "query_timeout", "query_too_large", "rate_limited", "record_changed", "record_not_found",
-            "request_timeout", "request_too_large", "required", "result_too_large", "roles_can_use", "same_name",
-            "too_many_renames", "unauthorized", "unknown_name", "write_too_large", "wrong_host");
+            "note_exists", "owner_only", "query_timeout", "query_too_large", "rate_limited", "record_changed",
+            "record_not_found", "request_timeout", "request_too_large", "required", "result_too_large",
+            "roles_can_use", "same_name", "too_many_renames", "unauthorized", "unknown_name", "write_too_large",
+            "wrong_host");
     /** It is not in the list, because the write is saved. It counts only for a write with a key. */
     static final String SAVED_CODE = "saved_answer_unavailable";
 
@@ -77,14 +78,14 @@ final class Transport implements AutoCloseable {
 
     sealed interface Outcome permits Answer, Failure {}
 
-    record Answer(Head head, byte[] body) implements Outcome {
+    /**
+     * The status is 200.
+     *
+     * @param isReplayed the server repeats the answer to an earlier write with the same key
+     */
+    record Answer(Head head, byte[] body, boolean isReplayed) implements Outcome {
         String requestId() {
             return idOf(head);
-        }
-
-        /** The server repeats the answer to an earlier write with the same key. */
-        boolean isReplayed() {
-            return head.one("lobster-replayed").equals("yes");
         }
 
         @Override
@@ -275,7 +276,7 @@ final class Transport implements AutoCloseable {
             return last(call, sent(call, lost(call, watch, broken)));
         }
         try {
-            return checked(call, answer, wire.body(answer, call.max));
+            return checked(call, key, answer, wire.body(answer, call.max));
         } catch (Wire.TwoAnswers e) {
             return last(call, sent(call, lost(call, watch, e)));
         } catch (IOException e) {
@@ -320,14 +321,16 @@ final class Transport implements AutoCloseable {
         return Wire.bytes(lines);
     }
 
-    private static Outcome checked(Call call, Head head, byte[] body) {
+    private static Outcome checked(Call call, String key, Head head, byte[] body) {
         String reason = "";
         if (!isFromApi(head)) {
             reason = NOT_FROM_API;
         } else if (!head.one("content-type").split(";", 2)[0].strip().equalsIgnoreCase(call.wants)) {
             reason = "the answer has the wrong media type";
         }
-        return reason.isEmpty() ? new Answer(head, body)
+        // Without a key, no answer is a repeated one, whatever it says.
+        boolean isReplayed = !key.isEmpty() && head.one("lobster-replayed").equals("yes");
+        return reason.isEmpty() ? new Answer(head, body, isReplayed)
                 : sent(call, new Failure(new LobsterException.Protocol(Facts.of(call.operation), reason), NEVER));
     }
 
@@ -415,6 +418,8 @@ final class Transport implements AutoCloseable {
                     new Facts(facts.operation(), status, facts.code(), facts.requestId(), text), reason);
         } else if (status == 409 && facts.code().equals("roles_can_use")) {
             return new LobsterException.RolesCanUse(facts);
+        } else if (status == 409 && facts.code().equals("note_exists")) {
+            return new LobsterException.NoteExists(facts);
         } else if (status == 401 || status == 403) {
             return new LobsterException.Auth(facts, reason);
         } else if (status == 408) {
