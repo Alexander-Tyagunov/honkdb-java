@@ -21,8 +21,6 @@ import io.github.alexandertyagunov.lobsterdb.Types.Query;
 import io.github.alexandertyagunov.lobsterdb.Types.Result;
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,6 +35,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /** Tests with the program in LOBSTER_BIN, and the examples. */
 final class ServerTest {
@@ -48,6 +50,8 @@ final class ServerTest {
     static final class RealServer implements AutoCloseable {
         private final Path folder = Files.createTempDirectory("server");
         private final Path database = folder.resolve("test.lobster");
+        private static final Pattern START =
+                Pattern.compile("\"event\":\"start\",\"address\":\"https?://127\\.0\\.0\\.1:(\\d+)\"");
         private final Path log = folder.resolve("log.txt");
         private final String program;
         private Process process;
@@ -92,11 +96,9 @@ final class ServerTest {
         }
 
         private void start(boolean hasBackups, List<String> options) throws Exception {
-            try (ServerSocket free = FakeServer.listen("127.0.0.1", 0)) {
-                port = free.getLocalPort();
-            }
+            // The server takes a free port itself. Between a look for one and the start, another program could take it.
             List<String> serve = new ArrayList<>(List.of(program, "serve", database.toString(), "--listen",
-                    "127.0.0.1:" + port));
+                    "127.0.0.1:0"));
             serve.addAll(hasBackups ? List.of("--backup-dir", folder.toString()) : List.of());
             serve.addAll(options);
             ProcessBuilder builder = new ProcessBuilder(serve).directory(folder.toFile())
@@ -108,12 +110,12 @@ final class ServerTest {
 
         private void waitForStart() throws Exception {
             for (int i = 0; i < 200; i++) {
-                try {
-                    new Socket("127.0.0.1", port).close();
+                Matcher start = START.matcher(Files.readString(log));
+                if (start.find()) {
+                    port = Integer.parseInt(start.group(1));
                     return;
-                } catch (IOException e) {
-                    Thread.sleep(25);
                 }
+                Thread.sleep(25);
             }
             stop();
             throw new AssertionError("the server did not start: " + Files.readString(log));
@@ -413,6 +415,11 @@ final class ServerTest {
         }
     }
 
+    private static final String NOTE = "admin, role admin: A customer can send a product back for 14 days.\n";
+    private static final String LAST_THREE =
+            "name string\nemail string\ncountry string\nsince date\ncustomers.txt is complete\n2 true\n";
+    private static final String PATTERN = "true\nfalse\n0 names do not fit\n";
+
     @Test
     static void server_Examples() throws Exception {
         // The data that a reader has: the demo shop, as the program makes it.
@@ -423,7 +430,8 @@ final class ServerTest {
             String out = runExamples("http://127.0.0.1:" + server.port, server.token("admin"));
             String after = products(client);
             Object count = client.query("products | agg count()").rows().get(0).get(0);
-            equal("output", "3\n1\n" + after + "country " + count + " Optional[[]]\n", out);
+            equal("output",
+                    "3\n1\n" + after + "country " + count + " Optional[[]]\n" + NOTE + PATTERN + LAST_THREE, out);
             equal("the new file", "24.50 EUR\npaid\n", new String(
                     client.downloadFile(new FilePlace("documents", 1, "scan")).content(), StandardCharsets.UTF_8));
             isTrue("the write changed nothing", !after.equals(before) && after.contains("Lamp 24.5\n"));
@@ -482,8 +490,36 @@ final class ServerTest {
         answers.put("POST /v1/write " + sorted(country + "}"), json("{\"committed\":true,\"inserted_ids\":[]}"));
         answers.put("PUT /v1/file?collection=documents&id=1&field=scan&expected=sha256 24.50 EUR\npaid\n",
                 json("{\"committed\":true,\"change\":4}"));
+        answers.put("POST /v1/write " + sorted("{\"changes\":[{\"op\":\"remember\",\"topic\":\"refund rule\",\"text\":"
+                        + "\"A customer can send a product back for 14 days.\",\"about\":\"products\"}]}"),
+                json("{\"committed\":true,\"inserted_ids\":[],\"notes\":["
+                        + "{\"id\":\"1\",\"version\":1,\"changed\":true}]}"));
+        answers.put("POST /v1/recall {\"text\":\"How long can I send a product back?\"}",
+                json("{\"more\":0,\"from_others\":0,\"notes\":[{\"id\":\"1\",\"topic\":\"refund rule\",\"text\":"
+                        + "\"A customer can send a product back for 14 days.\",\"by\":\"admin\",\"role\":\"admin\","
+                        + "\"version\":1,\"created\":\"2026-12-25T18:00:00Z\","
+                        + "\"updated\":\"2026-12-25T18:00:00Z\"}]}"));
+        answers.put("POST /v1/pattern {\"pattern\":\"[A-Z][A-Za-z ]*\",\"values\":[\"Lamp\",\"lamp\"],\"column\":"
+                        + "{\"collection\":\"products\",\"field\":\"name\"}}",
+                json("{\"parts\":[],\"values\":[{\"fits\":true},{\"fits\":false,\"stops_at\":0}],\"column\":{"
+                        + "\"fits\":3,\"breaks\":0,\"empty\":0,\"examples\":[],\"condition\":\"\"}}"));
+        String fields = Stream.of("name\",\"type\":\"string", "email\",\"type\":\"string",
+                "country\",\"type\":\"string", "since\",\"type\":\"date").map(field -> "{\"name\":\"" + field
+                        + "\",\"indexed\":false,\"required\":false,\"unique\":false}").collect(Collectors.joining(","));
+        answers.put("GET /v1/schema ", json("{\"version\":\"1\",\"zone\":\"UTC\",\"history\":null,\"caller\":{\"name\":"
+                + "\"a\",\"role\":\"admin\",\"database_role\":null},\"collections\":[{\"name\":\"customers\","
+                + "\"access\":\"write\",\"is_filtered\":false,\"count\":1,\"computed\":[],\"fields\":[" + fields
+                + "]}]}"));
+        answers.put("POST /v1/export {\"query\":\"customers | select id, name\"}", FakeServer.answer(200,
+                "application/x-ndjson", "", "{\"columns\":[\"id\",\"name\"],\"types\":[\"int\",\"string\"]}\n"
+                        + "[\"1\",\"Ann\"]\n{\"end\":true,\"rows\":1}\n"));
+        answers.put("POST /v1/load " + sorted("{\"reason\":\"import\"}\n{\"op\":\"insert\",\"collection\":\"orders\","
+                        + "\"record\":{\"customer\":1,\"status\":\"new\"},\"ref\":\"first\"}\n{\"op\":\"insert\","
+                        + "\"collection\":\"items\",\"record\":{\"order\":{\"ref\":\"first\"},\"product\":1,"
+                        + "\"quantity\":3}}\n"),
+                json("{\"committed\":true,\"inserted\":2,\"updated\":0,\"deleted\":0,\"refs\":{\"first\":\"9\"}}"));
         FakeServer.Handler handler = (request, out) -> {
-            boolean isWrite = request.target().equals("/v1/write");
+            boolean isWrite = request.target().equals("/v1/write") || request.target().equals("/v1/load");
             String got = request.method() + " " + request.target() + " "
                     + (isWrite ? sorted(request.text()) : request.text());
             String answer = answers.get(got);
@@ -492,7 +528,7 @@ final class ServerTest {
             return FakeServer.write(out, isGood ? answer : FakeServer.answer(400, "text/plain", "", ""));
         };
         try (FakeServer fake = new FakeServer(handler)) {
-            equal("output", "3\n1\nPen 24.5\nLamp 24.5\ncountry 2 Optional[[sales]]\n",
+            equal("output", "3\n1\nPen 24.5\nLamp 24.5\ncountry 2 Optional[[sales]]\n" + NOTE + PATTERN + LAST_THREE,
                     runExamples(fake.address(), TOKEN));
         }
     }
@@ -513,7 +549,8 @@ final class ServerTest {
         List<String> command = new ArrayList<>(List.of(Tests.program("javac"), "-proc:none", "-cp",
                 System.getProperty("java.class.path"), "-d", folder.toString()));
         List<String> names = List.of("WriteExample", "QueryExample", "EditExample", "FilesExample", "AddFieldsExample",
-                "ReplaceFileExample");
+                "ReplaceFileExample", "MemoryExample", "PatternExample", "SchemaExample", "ExportExample",
+                "LoadExample");
         for (String name : names) {
             Path file = folder.resolve(name + ".java");
             String source = Files.readString(Path.of("src/example/java", name + ".java"));

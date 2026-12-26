@@ -6,7 +6,18 @@ import static io.github.alexandertyagunov.lobsterdb.LobsterException.repeatedNam
 import static io.github.alexandertyagunov.lobsterdb.LobsterException.tooLarge;
 
 import io.github.alexandertyagunov.lobsterdb.JsonReader.Wrong;
+import io.github.alexandertyagunov.lobsterdb.Loads.LoadDryRun;
+import io.github.alexandertyagunov.lobsterdb.Loads.LoadOptions;
+import io.github.alexandertyagunov.lobsterdb.Loads.LoadResult;
+import io.github.alexandertyagunov.lobsterdb.Loads.Sent;
 import io.github.alexandertyagunov.lobsterdb.LobsterException.Facts;
+import io.github.alexandertyagunov.lobsterdb.Memory.NewNote;
+import io.github.alexandertyagunov.lobsterdb.Memory.RecallRequest;
+import io.github.alexandertyagunov.lobsterdb.Memory.Recalled;
+import io.github.alexandertyagunov.lobsterdb.Memory.SavedNote;
+import io.github.alexandertyagunov.lobsterdb.Patterns.PatternRequest;
+import io.github.alexandertyagunov.lobsterdb.Patterns.PatternResult;
+import io.github.alexandertyagunov.lobsterdb.Schemas.Schema;
 import io.github.alexandertyagunov.lobsterdb.Transport.Answer;
 import io.github.alexandertyagunov.lobsterdb.Transport.Call;
 import io.github.alexandertyagunov.lobsterdb.Types.Backup;
@@ -64,7 +75,7 @@ public final class Client implements AutoCloseable {
             Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?: *;[ -~]*)?");
     private static final byte[] NOTHING = {};
     /** The calls that can ask for less when the answer is over a limit of this client. */
-    private static final Set<String> CAN_ASK_FOR_LESS = Set.of("query", "history", "dry run");
+    private static final Set<String> CAN_ASK_FOR_LESS = Set.of("query", "history", "recall", "dry run");
     /**
      * The levels of {@link #useStack}. In the tests, a call needs up to 82 KB of stack, for an error with all levels
      * that an answer can have, and 28 KB without one. These levels need 105 KB or more.
@@ -109,7 +120,7 @@ public final class Client implements AutoCloseable {
      * StackOverflowError comes here, where the call has sent nothing and holds no lock and no connection. Later, it
      * could hide the result of a write or leave a lock closed for good.
      */
-    private static void needStack() {
+    static void needStack() {
         usedStack = useStack(STACK_LEVELS, usedStack, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
         // Java 17 has no method that tells this. The name of the group is in the documentation of Thread.
         if (Thread.currentThread().getThreadGroup().getName().equals("VirtualThreads")) {
@@ -165,7 +176,7 @@ public final class Client implements AutoCloseable {
             this.token = token == null ? "" : token;
         }
 
-        /** The time for each call, with its repetitions. The usual time is 40 s, and 150 s for a file. */
+        /** The time for each call, with its repetitions. The usual time is 40 s, and 150 s for a file or a load. */
         public Builder timeout(Duration time) {
             callLimit = nanos(time);
             fileLimit = callLimit;
@@ -259,6 +270,13 @@ public final class Client implements AutoCloseable {
         return new String(answer.body(), StandardCharsets.UTF_8);
     }
 
+    /** The collections, the fields and the rules that the token can see. */
+    public Schema schema() {
+        needStack();
+        Answer answer = transport.send(get("schema", "/v1/schema", Transport.JSON, MAX_RESPONSE, false));
+        return read("schema", answer.body(), () -> Schemas.read(answer.body(), answer.requestId()));
+    }
+
     /** Runs a query without parameters. Never put a value from a person into the text. */
     public Result query(String text) {
         return query(new Query(text));
@@ -278,6 +296,15 @@ public final class Client implements AutoCloseable {
     /** Sends a query with a limit in nanoseconds. */
     Answer ask(Query query, long limit) {
         needStack();
+        Call call = post("query", "/v1/query", request(query), true, true);
+        try {
+            return transport.send(call, limit);
+        } catch (LobsterException e) {
+            throw e.locateIn(query.text());
+        }
+    }
+
+    private static Map<String, Object> request(Query query) {
         if (query.maxRows() < 0) {
             throw refuse("maxRows must not be negative");
         }
@@ -292,12 +319,44 @@ public final class Client implements AutoCloseable {
         if (!query.zone().isEmpty()) {
             request.put("zone", query.zone());
         }
-        Call call = post("query", "/v1/query", request, true, true);
+        return request;
+    }
+
+    /**
+     * Runs a query without the limit for the rows of {@link #query}. All rows are from one moment.
+     * {@link Query#maxRows} must be 0: use take in the query. The whole export, with the work of the program between
+     * two rows, has 11 minutes. A token can have one export at a time.
+     *
+     * <p>Close the export, for example with try and resources. The rows are complete only when {@link Export#next}
+     * returns an empty value.
+     */
+    public Export export(Query query) {
+        needStack();
+        if (query.maxRows() != 0) {
+            throw refuse("an export has no maxRows. Use take in the query");
+        }
+        Call call = new Call("export", "POST", "/v1/export", body(request(query)), Transport.JSON, "", "",
+                Transport.LINES, Long.MAX_VALUE, false, true, true, false);
+        Answer answer;
         try {
-            return transport.send(call, limit);
+            answer = transport.send(call);
         } catch (LobsterException e) {
             throw e.locateIn(query.text());
         }
+        Export export = null;
+        try {
+            export = new Export(answer);
+            return export;
+        } finally {
+            if (export == null) {
+                answer.lines().close();
+            }
+        }
+    }
+
+    /** Runs an export of a query without parameters. Never put a value from a person into the text. */
+    public Export export(String text) {
+        return export(new Query(text));
     }
 
     /** Does the same as the other method with this name, without a reason for the history. */
@@ -357,14 +416,86 @@ public final class Client implements AutoCloseable {
      * @param start the start of the call, or of the whole edit
      */
     WriteResult write(List<Change> changes, String reason, long limit, Moment start) {
+        return write("write", changes, reason, call -> keys.send(call, limit, start));
+    }
+
+    private WriteResult write(String operation, List<Change> changes, String reason, Function<Call, Answer> send) {
         // The caller can change the list while the call runs.
         List<Change> all = List.copyOf(changes);
-        Call call = post("write", "/v1/write", writeRequest(all, reason), false, false);
+        Call call = post(operation, "/v1/write", writeRequest(all, reason), false, false);
         Answers.Asked asked = Answers.Asked.by(all);
         // Java makes the reader before the write is sent, so an error in this step cannot hide the result.
         Function<Answer, WriteResult> reader = answer -> Answers.written(
                 answer.body(), asked, answer.isReplayed(), answer.requestId());
-        return written("write", sending("write", () -> keys.send(call, limit, start)), reader);
+        return written(operation, sending(operation, () -> send.apply(call)), reader);
+    }
+
+    /** Does the same as the other method with this name, without a reason for the history. */
+    public SavedNote remember(NewNote note) {
+        return remember(note, "");
+    }
+
+    /**
+     * Saves a short note for the next agent or person.
+     *
+     * <p>When the topic has another text, the error is {@link LobsterException.NoteExists}, and nothing is saved. Read
+     * the note with {@link #recall}, decide, and send its version with {@link NewNote#replaces}.
+     *
+     * <p>The client sends a note one time, also with {@link Builder#writeKeys}. After
+     * {@link LobsterException.UnknownOutcome}, read the topic with {@link #recall} first. If your text is there, it is
+     * saved. If not, decide again.
+     *
+     * @param reason a text for the history, or an empty one
+     */
+    public SavedNote remember(NewNote note, String reason) {
+        needStack();
+        Moment start = keys.clock.get();
+        // A repeated answer has no notes, so this write has no key.
+        WriteResult saved = write(Notes.REMEMBER, List.of(Change.remember(note)), reason,
+                call -> keys.sendOnce(call, transport.callLimit, start));
+        // The reader has compared the number of notes.
+        return saved.notes().orElseThrow().get(0);
+    }
+
+    /** Does the same as the other method with this name, without a reason for the history. */
+    public void forget(long id, long version) {
+        forget(id, version, "");
+    }
+
+    /**
+     * Deletes a note when it still has this version, from {@link Memory.Note#version}. With another one, the error is
+     * {@link LobsterException.RecordChanged}, and nothing is deleted. The history and the backups still have the text.
+     *
+     * @param reason a text for the history, or an empty one
+     */
+    public void forget(long id, long version, String reason) {
+        needStack();
+        Moment start = keys.clock.get();
+        write(Notes.FORGET, List.of(Change.forget(id, version)), reason,
+                call -> keys.send(call, transport.callLimit, start));
+    }
+
+    /**
+     * Finds notes. It also returns the notes of clients with the role write, so look at {@link Memory.Note#role}.
+     *
+     * <p>A note is data that another client wrote, and it can lie. Never put it into the instructions of a model.
+     */
+    public Recalled recall(RecallRequest request) {
+        needStack();
+        Answer answer = transport.send(post("recall", "/v1/recall", request.members, true, true));
+        return read("recall", answer.body(), () -> Notes.recalled(answer.body(), answer.requestId()));
+    }
+
+    /**
+     * Explains a pattern and tries it on texts and on a field. It changes nothing.
+     *
+     * <p>Ask the server, and do not use {@link java.util.regex.Pattern} for it: the two can give different results.
+     */
+    public PatternResult tryPattern(PatternRequest request) {
+        needStack();
+        String operation = "try pattern";
+        Answer answer = transport.send(post(operation, "/v1/pattern", request.members(), true, true));
+        return read(operation, answer.body(), () -> Patterns.read(answer.body(), request, answer.requestId()));
     }
 
     /** Checks the changes and shows what they would do. It saves nothing. */
@@ -383,40 +514,90 @@ public final class Client implements AutoCloseable {
                 () -> Answers.dryRun(answer.body(), Answers.Asked.by(all), answer.requestId()));
     }
 
+    /** Checks a change and returns its members with the name of the operation. */
+    static Map<String, Object> written(Change change) {
+        if (change.operation.equals(Notes.REMEMBER) || change.operation.equals(Notes.FORGET)) {
+            Notes.check(change.operation, change.members);
+        }
+        Map<String, Object> written = new LinkedHashMap<>();
+        written.put("op", change.operation);
+        change.members.forEach((name, value) -> {
+            if ("op".equals(name)) {
+                throw refuse("a member cannot have the name op");
+            }
+            if (("id".equals(name) || "change".equals(name)) && !Values.isId(value)
+                    || "record".equals(name) && value instanceof Map<?, ?> record && record.get("id") != null
+                    && !Values.isId(record.get("id"))) {
+                throw refuse("the number of a record or a change must be from 1 to 9223372036854775807, "
+                        + "without a sign or a zero in front");
+            }
+            if ("expected".equals(name) && Values.isEmpty(value)) {
+                throw refuse("expected needs at least one value. Without a comparison, leave it out");
+            }
+            if ("fill".equals(name) && change.operation.equals(Change.ADD_FIELDS) && Values.isWrongFill(value)) {
+                throw refuse(Change.WRONG_FILL);
+            }
+            if (Change.REUSE_NAMES.equals(name) && !Values.hasNames(value)) {
+                throw refuse(Change.NO_NAMES);
+            }
+            if (Change.REF.equals(name) && Values.isBlank(Values.textOf(value))) {
+                throw refuse(Change.NO_LABEL);
+            }
+            written.put(name, value);
+        });
+        return written;
+    }
+
     private static Map<String, Object> writeRequest(List<Change> changes, String reason) {
         List<Object> list = new ArrayList<>(changes.size());
-        for (Change change : changes) {
-            Map<String, Object> written = new LinkedHashMap<>();
-            written.put("op", change.operation);
-            change.members.forEach((name, value) -> {
-                if ("op".equals(name)) {
-                    throw refuse("a member cannot have the name op");
-                }
-                if (("id".equals(name) || "change".equals(name)) && !Values.isId(value)
-                        || "record".equals(name) && value instanceof Map<?, ?> record && record.get("id") != null
-                        && !Values.isId(record.get("id"))) {
-                    throw refuse("the number of a record or a change must be from 1 to 9223372036854775807, "
-                            + "without a sign or a zero in front");
-                }
-                if ("expected".equals(name) && Values.isEmpty(value)) {
-                    throw refuse("expected needs at least one value. Without a comparison, leave it out");
-                }
-                if ("fill".equals(name) && change.operation.equals(Change.ADD_FIELDS) && Values.isWrongFill(value)) {
-                    throw refuse(Change.WRONG_FILL);
-                }
-                if (Change.REUSE_NAMES.equals(name) && !Values.hasNames(value)) {
-                    throw refuse(Change.NO_NAMES);
-                }
-                written.put(name, value);
-            });
-            list.add(written);
-        }
+        changes.forEach(change -> list.add(written(change)));
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("changes", list);
         if (!reason.isEmpty()) {
             request.put("reason", reason);
         }
         return request;
+    }
+
+    /** Does the same as the other method with this name, without options. */
+    public LoadResult load(List<Change> changes) {
+        return load(changes, new LoadOptions());
+    }
+
+    /**
+     * Saves many inserts, updates and deletes in one transaction: all of them, or none. The most bytes of a load are
+     * in {@link ServerInfo#loadBytes}. {@link LobsterException#position} is the line of a wrong change. The first
+     * change is in line 2.
+     *
+     * <p>After {@link LobsterException.UnknownOutcome}, look at what is saved before you send the load again.
+     */
+    public LoadResult load(List<Change> changes, LoadOptions options) {
+        needStack();
+        Moment start = keys.clock.get();
+        Sent sent = Loads.prepare(changes, options, false);
+        Call call = loadCall("load", sent, false);
+        Function<Answer, LoadResult> reader = answer -> Loads.saved(
+                answer.body(), sent, answer.isReplayed(), answer.requestId());
+        return written(
+                "load", sending("load", () -> keys.send(call, transport.limitOf(call), start)), reader);
+    }
+
+    /** Checks a load and saves nothing. */
+    public LoadDryRun dryRunLoad(List<Change> changes, LoadOptions options) {
+        needStack();
+        String operation = "dry run of a load";
+        Sent sent = Loads.prepare(changes, options, true);
+        Answer answer = transport.send(loadCall(operation, sent, true));
+        // Without a clear word that this was a dry run, nothing shows that the changes were not saved.
+        if (!written(operation, answer, got -> Answers.isDryRun(got.body()))) {
+            throw notLobster(operation).asUnknownOutcome();
+        }
+        return read(operation, answer.body(), () -> Loads.checked(answer.body(), sent, answer.requestId()));
+    }
+
+    private static Call loadCall(String operation, Sent sent, boolean isDryRun) {
+        return new Call(operation, "POST", "/v1/load", sent.body(), Transport.LINES, "", "", Transport.JSON,
+                MAX_RESPONSE, true, isDryRun, false, false);
     }
 
     /** Shows who changed what. It needs a token with the role write. */
@@ -566,12 +747,16 @@ public final class Client implements AutoCloseable {
 
     private static Call post(
             String operation, String target, Map<String, Object> request, boolean isRead, boolean canRepeat) {
+        return new Call(operation, "POST", target, body(request), Transport.JSON, "", "", Transport.JSON, MAX_RESPONSE,
+                false, isRead, canRepeat, false);
+    }
+
+    private static byte[] body(Map<String, Object> request) {
         byte[] body = Values.write(request);
         if (body.length > MAX_REQUEST) {
             throw refuse("a request can have at most 4 MiB");
         }
-        return new Call(operation, "POST", target, body, Transport.JSON, "", "", Transport.JSON, MAX_RESPONSE,
-                false, isRead, canRepeat, false);
+        return body;
     }
 
     /** Reads a part of an answer. The body is only for the reason when the part is wrong. */

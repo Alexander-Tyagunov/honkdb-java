@@ -204,8 +204,8 @@ final class SchemaTest {
                 new Row("add_fields, no second link", note, added, 1, 0),
                 new Row("add_fields, both lists", note, added + warned, 1, 1));
         AtomicReference<String> next = new AtomicReference<>();
-        try (FakeServer fake = new FakeServer((request, out) -> write(out, next.get()));
-                Client client = new Client(fake.address(), TOKEN)) {
+        try (FakeServer fake = FakeServer.withKeys((request, out) -> write(out, next.get()));
+                Client client = fake.clientWithKeys()) {
             for (Row row : rows) {
                 List<Integer> want = List.of(row.fields, row.links);
                 next.set(json(DRY + row.members + "}"));
@@ -347,12 +347,14 @@ final class SchemaTest {
                 Client client = Client.builder(fake.address(), TOKEN).reuseConnections(false).writeKeys(false)
                         .build()) {
             Map<String, ServerInfo> good = Map.of(
-                    "{\"version\":\"0.2.0\"}", new ServerInfo("0.2.0", List.of(), Duration.ZERO, ID),
-                    "{\"version\":\"0.3.0\",\"idempotency\":null,\"schema_changes\":[],\"new\":{\"a\":1}}",
-                    new ServerInfo("0.3.0", List.of(), Duration.ZERO, ID),
+                    "{\"version\":\"0.2.0\"}", new ServerInfo("0.2.0", List.of(), Duration.ZERO, false, 0, 0, ID),
+                    "{\"version\":\"0.3.0\",\"idempotency\":null,\"schema_changes\":[],\"memory\":true,"
+                            + "\"limits\":{\"request_bytes\":4194304,\"load_bytes\":268435456,\"new\":1},"
+                            + "\"new\":{\"a\":1}}",
+                    new ServerInfo("0.3.0", List.of(), Duration.ZERO, true, 4 << 20, 256 << 20, ID),
                     "{\"version\":\"1\",\"idempotency\":{\"seconds\":3600,\"new\":1},"
                             + "\"schema_changes\":[\"add_fields\",\"new\"]}",
-                    new ServerInfo("1", List.of("add_fields", "new"), Duration.ofHours(1), ID));
+                    new ServerInfo("1", List.of("add_fields", "new"), Duration.ofHours(1), false, 0, 0, ID));
             for (Map.Entry<String, ServerInfo> row : good.entrySet()) {
                 next.set(json(ID, row.getKey()));
                 equal(row.getKey(), row.getValue(), client.info());
@@ -360,7 +362,8 @@ final class SchemaTest {
             for (String wrong : List.of("{}", "[]", "{\"version\":1}", "{\"version\":\"\"}",
                     "{\"version\":\"1\",\"schema_changes\":null}", "{\"version\":\"1\",\"schema_changes\":\"a\"}",
                     "{\"version\":\"1\",\"schema_changes\":[1]}", "{\"version\":\"1\",\"schema_changes\":[\"\"]}",
-                    "{\"version\":\"1\",\"idempotency\":1}", "{\"version\":\"1\",\"version\":\"2\"}")) {
+                    "{\"version\":\"1\",\"idempotency\":1}", "{\"version\":\"1\",\"version\":\"2\"}",
+                    "{\"version\":\"1\",\"limits\":[]}", "{\"version\":\"1\",\"limits\":{\"load_bytes\":-1}}")) {
                 next.set(json(wrong));
                 fails(PROTOCOL, wrong, client::info);
             }

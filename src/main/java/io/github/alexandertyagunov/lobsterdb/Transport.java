@@ -22,6 +22,7 @@ final class Transport implements AutoCloseable {
     static final String JSON = "application/json";
     static final String BYTES = "application/octet-stream";
     static final String TEXT = "text/plain";
+    static final String LINES = "application/x-ndjson";
 
     private static final int MAX_ERROR = 64 << 10;
     static final int MAX_ATTEMPTS = 3;
@@ -51,9 +52,10 @@ final class Transport implements AutoCloseable {
             "backup_running", "broken_link", "busy", "check_failed", "cursor_expired", "disk_full", "forbidden",
             "id_exists", "invalid_input", "invalid_query", "invalid_request", "invalid_value", "key_reused",
             "method_not_allowed", "name_retired", "no_backup_dir", "not_allowed", "not_found", "not_unique",
-            "owner_only", "query_timeout", "query_too_large", "rate_limited", "record_changed", "record_not_found",
-            "request_timeout", "request_too_large", "required", "result_too_large", "roles_can_use", "same_name",
-            "too_many_renames", "unauthorized", "unknown_name", "write_too_large", "wrong_host");
+            "note_exists", "owner_only", "query_timeout", "query_too_large", "rate_limited", "record_changed",
+            "record_not_found", "request_timeout", "request_too_large", "required", "result_too_large",
+            "roles_can_use", "same_name", "too_many_renames", "unauthorized", "unknown_name", "write_too_large",
+            "wrong_host");
     /** It is not in the list, because the write is saved. It counts only for a write with a key. */
     static final String SAVED_CODE = "saved_answer_unavailable";
 
@@ -69,6 +71,11 @@ final class Transport implements AutoCloseable {
             String operation, String method, String target, byte[] body, String sends, String fileName,
             String fileHash, String wants, long max, boolean isFile, boolean isRead, boolean canRepeat,
             boolean isPublic) {
+        /** The caller gets the first line of the answer, and reads the others itself. */
+        boolean isStream() {
+            return wants.equals(LINES);
+        }
+
         @Override
         public String toString() {
             return "Call(" + operation + ")";
@@ -77,14 +84,15 @@ final class Transport implements AutoCloseable {
 
     sealed interface Outcome permits Answer, Failure {}
 
-    record Answer(Head head, byte[] body) implements Outcome {
+    /**
+     * The status is 200.
+     *
+     * @param isReplayed the server repeats the answer to an earlier write with the same key
+     * @param lines the lines after body, or null when body has all. The caller must close it
+     */
+    record Answer(Head head, byte[] body, boolean isReplayed, Lines lines) implements Outcome {
         String requestId() {
             return idOf(head);
-        }
-
-        /** The server repeats the answer to an earlier write with the same key. */
-        boolean isReplayed() {
-            return head.one("lobster-replayed").equals("yes");
         }
 
         @Override
@@ -101,6 +109,11 @@ final class Transport implements AutoCloseable {
     private final Supplier<String> authorization;
     final long callLimit;
     private final long fileLimit;
+    /**
+     * A little more than the 10 minutes after which the server ends an export. Its first bytes come only after 32 KiB
+     * of rows, so a query that finds few of them is quiet for a long time. A test can set another one.
+     */
+    long exportLimit = TimeUnit.MINUTES.toNanos(11);
     final Connections connections;
     /** A test can set another one. */
     SecureRandom random = new SecureRandom();
@@ -130,16 +143,19 @@ final class Transport implements AutoCloseable {
 
     /** The time limit of a call in nanoseconds. */
     long limitOf(Call call) {
-        return call.isFile ? fileLimit : callLimit;
+        return call.isStream() ? exportLimit : call.isFile ? fileLimit : callLimit;
     }
 
     /** Does the same with another limit in nanoseconds. */
     Answer send(Call call, long limit) {
-        try (Watch watch = connections.watch(limit)) {
+        Watch watch = connections.watch(limit);
+        boolean isOpen = false;
+        try {
             boolean isNew = false;
             for (int attempt = 1; ; attempt++) {
                 Outcome outcome = once(call, "", watch, isNew, () -> false);
                 if (outcome instanceof Answer answer) {
+                    isOpen = answer.lines != null;
                     return answer;
                 }
                 Failure failure = (Failure) outcome;
@@ -159,6 +175,10 @@ final class Transport implements AutoCloseable {
                     Thread.currentThread().interrupt();
                     throw failure.error;
                 }
+            }
+        } finally {
+            if (!isOpen) {
+                watch.close();
             }
         }
     }
@@ -201,6 +221,7 @@ final class Transport implements AutoCloseable {
             return lost(call, watch, e);
         }
         // Nothing can stand between take and this try, so each connection comes back.
+        boolean isOpen = false;
         try {
             // The computer can sleep while a connection opens.
             if (isLate.getAsBoolean()) {
@@ -208,9 +229,13 @@ final class Transport implements AutoCloseable {
             }
             // From here, the server can have a part of the request.
             watch.isSent = true;
-            return guarded(call, () -> exchange(call, key, watch, wire, head, check));
+            Outcome outcome = guarded(call, () -> exchange(call, key, watch, wire, head, check));
+            isOpen = outcome instanceof Answer answer && answer.lines != null;
+            return outcome;
         } finally {
-            connections.give(wire, watch);
+            if (!isOpen) {
+                connections.give(wire, watch);
+            }
         }
     }
 
@@ -275,7 +300,11 @@ final class Transport implements AutoCloseable {
             return last(call, sent(call, lost(call, watch, broken)));
         }
         try {
-            return checked(call, answer, wire.body(answer, call.max));
+            if (call.isStream()) {
+                Lines lines = new Lines(this, call, wire, wire.new Body(answer, call.max), watch);
+                return checked(call, "", answer, lines.line(), lines);
+            }
+            return checked(call, key, answer, wire.body(answer, call.max), null);
         } catch (Wire.TwoAnswers e) {
             return last(call, sent(call, lost(call, watch, e)));
         } catch (IOException e) {
@@ -320,14 +349,16 @@ final class Transport implements AutoCloseable {
         return Wire.bytes(lines);
     }
 
-    private static Outcome checked(Call call, Head head, byte[] body) {
+    private static Outcome checked(Call call, String key, Head head, byte[] body, Lines lines) {
         String reason = "";
         if (!isFromApi(head)) {
             reason = NOT_FROM_API;
         } else if (!head.one("content-type").split(";", 2)[0].strip().equalsIgnoreCase(call.wants)) {
             reason = "the answer has the wrong media type";
         }
-        return reason.isEmpty() ? new Answer(head, body)
+        // Without a key, no answer is a repeated one, whatever it says.
+        boolean isReplayed = !key.isEmpty() && head.one("lobster-replayed").equals("yes");
+        return reason.isEmpty() ? new Answer(head, body, isReplayed, lines)
                 : sent(call, new Failure(new LobsterException.Protocol(Facts.of(call.operation), reason), NEVER));
     }
 
@@ -348,7 +379,7 @@ final class Transport implements AutoCloseable {
     }
 
     /** The error for a call without a complete answer. */
-    private Failure lost(Call call, Watch watch, IOException cause) {
+    Failure lost(Call call, Watch watch, IOException cause) {
         Facts facts = Facts.of(call.operation);
         End end = watch.look();
         if (end == End.INTERRUPT) {
@@ -415,6 +446,8 @@ final class Transport implements AutoCloseable {
                     new Facts(facts.operation(), status, facts.code(), facts.requestId(), text), reason);
         } else if (status == 409 && facts.code().equals("roles_can_use")) {
             return new LobsterException.RolesCanUse(facts);
+        } else if (status == 409 && facts.code().equals("note_exists")) {
+            return new LobsterException.NoteExists(facts);
         } else if (status == 401 || status == 403) {
             return new LobsterException.Auth(facts, reason);
         } else if (status == 408) {
@@ -437,7 +470,7 @@ final class Transport implements AutoCloseable {
     }
 
     /** Adds the error of the API. Without a code it is not one, and nothing changes. */
-    private static Facts withDetails(Facts facts, byte[] body) {
+    static Facts withDetails(Facts facts, byte[] body) {
         var read = new Object() {
             String code = "";
             String message = "";

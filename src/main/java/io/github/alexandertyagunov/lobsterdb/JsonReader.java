@@ -150,6 +150,11 @@ final class JsonReader {
 
     /** Reads an object. The member must read or skip the value of the name that it gets. */
     void object(Consumer<String> member) {
+        object(MAX_NAMES, member);
+    }
+
+    /** Reads an object with at most this many names. */
+    void object(int most, Consumer<String> member) {
         take('{');
         enter();
         if (!takeIf('}')) {
@@ -159,8 +164,8 @@ final class JsonReader {
                 if (!allowsRepeats && !names.add(name)) {
                     throw new Wrong(true, "", 0);
                 }
-                if (names.size() > MAX_NAMES) {
-                    throw Wrong.tooMany("names in an object", MAX_NAMES);
+                if (names.size() > most) {
+                    throw Wrong.tooMany("names in an object", most);
                 }
                 take(':');
                 member.accept(name);

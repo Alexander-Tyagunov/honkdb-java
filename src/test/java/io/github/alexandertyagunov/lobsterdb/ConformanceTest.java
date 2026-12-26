@@ -6,6 +6,11 @@ import static io.github.alexandertyagunov.lobsterdb.Tests.isTrue;
 
 import io.github.alexandertyagunov.lobsterdb.Cases.Got;
 import io.github.alexandertyagunov.lobsterdb.Cases.Num;
+import io.github.alexandertyagunov.lobsterdb.Loads.LoadOptions;
+import io.github.alexandertyagunov.lobsterdb.Memory.NewNote;
+import io.github.alexandertyagunov.lobsterdb.Memory.RecallRequest;
+import io.github.alexandertyagunov.lobsterdb.Memory.Vector;
+import io.github.alexandertyagunov.lobsterdb.Patterns.PatternRequest;
 import io.github.alexandertyagunov.lobsterdb.ServerTest.RealServer;
 import io.github.alexandertyagunov.lobsterdb.Tests.Test;
 import io.github.alexandertyagunov.lobsterdb.Types.Change;
@@ -146,7 +151,8 @@ final class ConformanceTest {
                     } else {
                         byClient++;
                         wrong.addAll(asked.problems(want,
-                                hasWrongId(one) || hasEmptyExpected(one) || hasWrongFillOrHash(one)));
+                                hasWrongId(one) || hasEmptyExpected(one) || hasWrongFillOrHash(one)
+                                        || hasWrongNote(one)));
                     }
                     isTrue("two cases have the name " + one.get("name"),
                             earlier.put((String) one.get("name"), same) == null);
@@ -190,6 +196,8 @@ final class ConformanceTest {
                 return LobsterException.RecordChanged.class;
             } else if (code.equals("roles_can_use")) {
                 return LobsterException.RolesCanUse.class;
+            } else if (code.equals("note_exists")) {
+                return LobsterException.NoteExists.class;
             }
             return switch (status) {
                 case 401, 403 -> LobsterException.Auth.class;
@@ -216,12 +224,67 @@ final class ConformanceTest {
         return false;
     }
 
+    /** The lines of a load, or nothing when they are not one text with an object in each line. */
+    private static List<Map<String, Object>> loadLines(Map<String, Object> one) {
+        List<?> parts = Cases.list(one.get("parts"));
+        if (parts.size() != 1 || !(parts.get(0) instanceof String text)) {
+            return List.of();
+        }
+        try {
+            // The reader of the client refuses two equal names, and the one of the tests does not.
+            List<Map<String, Object>> lines = new ArrayList<>();
+            for (String line : text.lines().toList()) {
+                if (JsonReader.hasRepeatedNames(line.getBytes(StandardCharsets.UTF_8))) {
+                    return List.of();
+                }
+                lines.add(Cases.object(new Cases.Json(line).read()));
+            }
+            return lines;
+        } catch (AssertionError | ClassCastException e) {
+            return List.of();
+        }
+    }
+
+    /** Sends a load whose lines are objects that the client can make. */
+    private static Request loadRequest(Client client, Map<String, Object> one) {
+        List<Map<String, Object>> lines = loadLines(one);
+        if (lines.isEmpty() || one.get("headers") != null || lines.get(0).containsKey("op")
+                || !Set.of("dry_run", "reason", "create").containsAll(lines.get(0).keySet())
+                || !lines.subList(1, lines.size()).stream().allMatch(line -> line.get("op") instanceof String)) {
+            return null;
+        }
+        Map<String, Object> head = Cases.object(plain(lines.get(0)));
+        return () -> {
+            LoadOptions options = new LoadOptions().reason((String) head.getOrDefault("reason", ""));
+            if (head.containsKey("create")) {
+                options = options.create(Cases.object(head.get("create")));
+            }
+            List<Change> changes = changes(lines.subList(1, lines.size()));
+            if (Boolean.TRUE.equals(head.get("dry_run"))) {
+                client.dryRunLoad(changes, options);
+            } else {
+                client.load(changes, options);
+            }
+            return 0;
+        };
+    }
+
+    private static List<Change> changes(List<?> list) {
+        List<Change> changes = new ArrayList<>();
+        for (Object change : list) {
+            Map<String, Object> members = Cases.object(plain(change));
+            changes.add(Change.operation((String) members.remove("op"), members));
+        }
+        return changes;
+    }
+
     /** Tells if a write has an expected without a value. The client refuses it before the server can. */
     private static boolean hasEmptyExpected(Map<String, Object> one) {
-        if (!(one.get("json") instanceof Map<?, ?> body)) {
-            return false;
+        List<Object> changes = new ArrayList<>(loadLines(one));
+        if (one.get("json") instanceof Map<?, ?> body) {
+            changes.addAll(Cases.list(body.get("changes")));
         }
-        return Cases.list(body.get("changes")).stream().map(Cases::object).anyMatch(
+        return changes.stream().map(Cases::object).anyMatch(
                 change -> change.containsKey("expected") && Cases.object(change.get("expected")).isEmpty());
     }
 
@@ -236,6 +299,20 @@ final class ConformanceTest {
         return one.get("json") instanceof Map<?, ?> body && Cases.list(body.get("changes")).stream()
                 .map(change -> Cases.object(plain(change)))
                 .anyMatch(change -> change.containsKey("fill") && Values.isWrongFill(change.get("fill")));
+    }
+
+    /** Tells if a request has a part of a note that is blank, or a "forget" without a version. */
+    private static boolean hasWrongNote(Map<String, Object> one) {
+        if (!(one.get("json") instanceof Map<?, ?> body)) {
+            return false;
+        }
+        return isBlankText(body.get("space")) || Cases.list(body.get("changes")).stream().map(Cases::object).anyMatch(
+                change -> Stream.of("also", "space", "source").anyMatch(name -> isBlankText(change.get(name)))
+                        || "forget".equals(change.get("op")) && change.get("version") == null);
+    }
+
+    private static boolean isBlankText(Object value) {
+        return value instanceof String text && text.isBlank();
     }
 
     private static boolean isRecordId(String text) {
@@ -266,6 +343,9 @@ final class ConformanceTest {
         if (call.endsWith(" /v1/file")) {
             return fileRequest(client, one, call, path.length < 2 ? "" : path[1]);
         }
+        if (call.equals("POST /v1/load")) {
+            return loadRequest(client, one);
+        }
         if (one.get("parts") != null || one.get("headers") != null) {
             return null;
         }
@@ -283,11 +363,7 @@ final class ConformanceTest {
             Query query = new Query((String) body.get("query"), params, most, "");
             return () -> client.query(query).rows().size();
         } else if (call.equals("POST /v1/write") && Set.of("changes", "dry_run").containsAll(names)) {
-            List<Change> changes = new ArrayList<>();
-            for (Object change : Cases.list(body.get("changes"))) {
-                Map<String, Object> members = Cases.object(change);
-                changes.add(Change.operation((String) members.remove("op"), members));
-            }
+            List<Change> changes = changes(Cases.list(body.get("changes")));
             boolean isDryRun = Boolean.TRUE.equals(body.get("dry_run"));
             return () -> isDryRun ? client.dryRun(changes).records().size()
                     : client.write(changes).insertedIds().size();
@@ -298,6 +374,44 @@ final class ConformanceTest {
                     Long.parseLong((String) body.getOrDefault("id", "0")), 0, 0,
                     ((Long) body.getOrDefault("limit", 0L)).intValue());
             return () -> client.history(part).changes().size();
+        } else if (call.equals("POST /v1/recall") && !body.containsValue(null)
+                && Set.of("text", "topic", "about", "space", "pinned", "from_others", "limit", "max_bytes", "vector")
+                        .containsAll(names)) {
+            return () -> {
+                RecallRequest part = new RecallRequest();
+                for (Map.Entry<String, Object> member : body.entrySet()) {
+                    part = with(part, member.getKey(), member.getValue());
+                }
+                client.recall(part);
+                return 0;
+            };
+        } else if (call.equals("POST /v1/pattern") && Set.of("pattern", "values", "column").containsAll(names)) {
+            return () -> {
+                PatternRequest part = new PatternRequest((String) body.get("pattern"));
+                if (body.containsKey("values")) {
+                    part = part.values(Cases.list(body.get("values")).stream().map(String.class::cast).toList());
+                }
+                if (body.containsKey("column")) {
+                    Map<String, Object> column = Cases.object(body.get("column"));
+                    part = part.field((String) column.get("collection"), (String) column.get("field"));
+                }
+                client.tryPattern(part);
+                return 0;
+            };
+        } else if (call.equals("GET /v1/schema")) {
+            return () -> client.schema().collections().size();
+        } else if (call.equals("POST /v1/export") && Set.of("query", "params", "zone").containsAll(names)) {
+            Query query = new Query((String) body.get("query"), Cases.object(body.get("params")), 0,
+                    (String) body.getOrDefault("zone", ""));
+            return () -> {
+                try (Export export = client.export(query)) {
+                    int rows = 0;
+                    while (export.next().isPresent()) {
+                        rows++;
+                    }
+                    return rows;
+                }
+            };
         } else if (call.equals("GET /v1/info")) {
             return () -> {
                 client.info();
@@ -312,6 +426,29 @@ final class ConformanceTest {
             };
         }
         return null;
+    }
+
+    private static RecallRequest with(RecallRequest part, String name, Object value) {
+        return switch (name) {
+            case "text" -> part.text((String) value);
+            case "topic" -> part.topic((String) value);
+            case "about" -> part.about((String) value);
+            case "space" -> part.space((String) value);
+            case "pinned" -> (Boolean) value ? part.pinned() : part;
+            case "from_others" -> (Boolean) value ? part.fromOthers() : part;
+            case "vector" -> part.vector(vector(Cases.object(value)));
+            case "limit" -> part.limit(((Long) value).intValue());
+            default -> part.maxBytes(((Long) value).intValue());
+        };
+    }
+
+    private static Vector vector(Map<String, Object> members) {
+        List<?> list = Cases.list(members.get("values"));
+        float[] values = new float[list.size()];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = ((Number) list.get(i)).floatValue();
+        }
+        return new Vector((String) members.get("model"), values);
     }
 
     private static Request fileRequest(Client client, Map<String, Object> one, String call, String text) {
@@ -416,7 +553,7 @@ final class ConformanceTest {
                 isRead.put(method + " " + path, line.endsWith(" true"));
             }
         }
-        equal("calls with x-read", 14, isRead.size());
+        equal("calls with x-read", 16, isRead.size());
         Queue<String> sent = new ConcurrentLinkedQueue<>();
         String busy = "{\"error\":{\"code\":\"busy\",\"message\":\"a\"}}";
         FakeServer.Handler handler = (request, out) -> {
@@ -434,6 +571,14 @@ final class ConformanceTest {
                 "download", client -> client.downloadFile(place), "backup", Client::backup,
                 "health", Client::health, "ready", Client::ready));
         calls.put("info", Client::info);
+        calls.put("recall", client -> client.recall(new RecallRequest()));
+        calls.put("pattern", client -> client.tryPattern(new PatternRequest("a")));
+        calls.put("schema", Client::schema);
+        calls.put("export", client -> client.export("a").close());
+        calls.put("load", client -> client.load(changes));
+        calls.put("dry load", client -> client.dryRunLoad(changes, new LoadOptions()));
+        calls.put("remember", client -> client.remember(new NewNote("a", "b")));
+        calls.put("forget", client -> client.forget(1, 1));
         Set<String> repeated = new TreeSet<>();
         try (FakeServer fake = FakeServer.withInfo(handler);
                 Client client = Client.builder(fake.address(), TOKEN).writeKeys(false).build()) {
@@ -453,6 +598,7 @@ final class ConformanceTest {
                 }
             }
         }
-        equal("repeated", Set.of("describe", "download", "health", "history", "info", "query"), repeated);
+        equal("repeated", Set.of("describe", "download", "export", "health", "history", "info", "pattern", "query",
+                "recall", "schema"), repeated);
     }
 }

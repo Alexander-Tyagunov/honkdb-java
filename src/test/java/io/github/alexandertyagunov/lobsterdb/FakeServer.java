@@ -89,6 +89,17 @@ final class FakeServer implements AutoCloseable {
         return new FakeServer(listen("127.0.0.1", 0), handler, false);
     }
 
+    /** Says that it keeps keys. The handler gets all other requests. */
+    static FakeServer withKeys(Handler handler) throws IOException {
+        return withInfo((request, out) -> request.target().equals("/v1/info")
+                ? write(out, json(KeysTest.WITH_KEYS)) : handler.answer(request, out));
+    }
+
+    /** A client that writes with keys. */
+    Client clientWithKeys() {
+        return Client.builder(address(), Tests.TOKEN).writeKeys(true).build();
+    }
+
     FakeServer(Handler handler) throws IOException {
         this(listen("127.0.0.1", 0), handler);
     }

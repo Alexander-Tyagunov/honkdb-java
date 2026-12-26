@@ -344,7 +344,8 @@ final class EditServerTest {
                     }
                 }
             }
-            isTrue(accepted + " accepted, " + refused + " refused", accepted > 300 && refused > 4);
+            // A server that does not accept the names that the client refuses leaves none to refuse.
+            isTrue(accepted + " accepted", accepted > 300);
             System.out.println("words as names of an edit: " + accepted + " accepted, " + refused + " refused");
             // Names keep upper and lower case.
             client.write(List.of(collection("Things", "Total", "int", "total", "int"),

@@ -232,67 +232,129 @@ final class Wire implements Closeable {
         end = count;
     }
 
-    /** Reads the body to its end. A body without a length is an error, because nobody could see that it is cut. */
+    /** Reads the body to its end. */
     byte[] body(Head head, long max) throws IOException {
-        List<String> lengths = head.headers.getOrDefault("content-length", List.of());
-        List<String> codings = head.headers.getOrDefault("transfer-encoding", List.of());
-        if (head.headers.containsKey("content-encoding")) {
-            throw new Refused("the answer is compressed");
+        Body body = new Body(head, max);
+        ByteArrayOutputStream all = new ByteArrayOutputStream(1024);
+        // The memory grows with the bytes that arrive, and not with the length in the head.
+        for (int part = body.ready(); part > 0; part = body.ready()) {
+            all.write(buffer, at, part);
+            body.skip(part);
         }
-        if (lengths.isEmpty() && codings.isEmpty()) {
-            throw new Refused("the answer has no length");
-        }
-        ByteArrayOutputStream body = new ByteArrayOutputStream(1024);
-        if (codings.isEmpty() && lengths.size() == 1 && LENGTH.matcher(lengths.get(0)).matches()) {
-            take(body, Long.parseLong(lengths.get(0)), max);
-        } else if (lengths.isEmpty() && codings.size() == 1 && codings.get(0).equalsIgnoreCase("chunked")) {
-            chunks(body, max);
-        } else {
-            throw new IOException("the length of the answer is not clear");
-        }
-        List<String> connection = head.headers.getOrDefault("connection", List.of());
-        // One request has one answer. On a connection with an earlier request, the first of two answers can be a late
-        // one to that request.
-        boolean hasMore = at < end || in.available() > 0;
-        if (hasMore && isUsedAgain) {
-            throw new TwoAnswers();
-        }
-        isWhole = !hasMore && connection.stream().noneMatch(v -> v.toLowerCase(Locale.ROOT).contains("close"));
-        return body.toByteArray();
+        body.end();
+        return all.toByteArray();
     }
 
-    private void chunks(ByteArrayOutputStream body, long max) throws IOException {
-        while (true) {
+    /** Reads a body part by part. One without a length is an error, because nobody could see that it is cut. */
+    final class Body {
+        private final Head head;
+        private final long max;
+        private final boolean isChunked;
+        /** The bytes of all chunks until now, and those that are left of this one or of a body with a length. */
+        private long total;
+        private long left;
+        private boolean isStarted;
+        private boolean isDone;
+
+        Body(Head head, long max) throws IOException {
+            this.head = head;
+            this.max = max;
+            List<String> lengths = head.headers.getOrDefault("content-length", List.of());
+            List<String> codings = head.headers.getOrDefault("transfer-encoding", List.of());
+            if (head.headers.containsKey("content-encoding")) {
+                throw new Refused("the answer is compressed");
+            }
+            if (lengths.isEmpty() && codings.isEmpty()) {
+                throw new Refused("the answer has no length");
+            }
+            isChunked = lengths.isEmpty() && codings.size() == 1 && codings.get(0).equalsIgnoreCase("chunked");
+            if (codings.isEmpty() && lengths.size() == 1 && LENGTH.matcher(lengths.get(0)).matches()) {
+                add(Long.parseLong(lengths.get(0)));
+            } else if (!isChunked) {
+                throw new IOException("the length of the answer is not clear");
+            }
+        }
+
+        private void add(long length) throws IOException {
+            if (length > max - total) {
+                throw Refused.tooLarge(max);
+            }
+            total += length;
+            left = length;
+        }
+
+        /** Waits for the next bytes and returns their number. They start at {@code at}. It is 0 after the body. */
+        private int ready() throws IOException {
+            if (left == 0 && !isDone) {
+                isDone = !isChunked || !hasChunk();
+            }
+            if (isDone) {
+                return 0;
+            }
+            if (at == Wire.this.end) {
+                fill();
+            }
+            return (int) Math.min(left, Wire.this.end - at);
+        }
+
+        private void skip(int count) {
+            at += count;
+            left -= count;
+        }
+
+        /** Reads the end of a chunk and the size of the next one. It returns false after the last one. */
+        private boolean hasChunk() throws IOException {
+            if (isStarted && !line().isEmpty()) {
+                throw new IOException("not the end of a chunk");
+            }
+            isStarted = true;
             headLeft = MAX_HEAD;
             Matcher size = CHUNK.matcher(line());
             if (!size.matches()) {
                 throw new IOException("not a chunk");
             }
-            long length = Long.parseLong(size.group(1), 16);
-            if (length == 0) {
+            add(Long.parseLong(size.group(1), 16));
+            if (left == 0) {
                 headers();
-                return;
             }
-            take(body, length, max);
-            if (!line().isEmpty()) {
-                throw new IOException("not the end of a chunk");
-            }
+            return left > 0;
         }
-    }
 
-    /** Reads this many bytes. The memory grows with the bytes that arrive, and not with the length in the head. */
-    private void take(ByteArrayOutputStream body, long length, long max) throws IOException {
-        if (length > max - body.size()) {
-            throw Refused.tooLarge(max);
-        }
-        for (long left = length; left > 0; ) {
-            if (at == end) {
-                fill();
+        /** Reads a line of the body, and returns it without its end. A part of a line is an error. */
+        byte[] nextLine(int most) throws IOException {
+            ByteArrayOutputStream line = new ByteArrayOutputStream(256);
+            for (int part = ready(); part > 0; part = ready()) {
+                int stop = at;
+                while (stop < at + part && buffer[stop] != '\n') {
+                    stop++;
+                }
+                boolean isEnd = stop < at + part;
+                if (line.size() + stop - at > most) {
+                    throw Refused.tooLarge(most);
+                }
+                line.write(buffer, at, stop - at);
+                skip(stop - at + (isEnd ? 1 : 0));
+                if (isEnd) {
+                    return line.toByteArray();
+                }
             }
-            int part = (int) Math.min(left, end - at);
-            body.write(buffer, at, part);
-            at += part;
-            left -= part;
+            throw new Refused("the answer has no end line, so rows are missing");
+        }
+
+        /** The body must end here. Then the connection can take another request, if nothing came after it. */
+        void end() throws IOException {
+            if (ready() > 0) {
+                throw new Refused("the answer goes on after its end line");
+            }
+            List<String> connection = head.headers.getOrDefault("connection", List.of());
+            // One request has one answer. On a connection with an earlier request, the first of two answers can be a
+            // late one to that request.
+            boolean hasMore = at < Wire.this.end || in.available() > 0;
+            if (hasMore && isUsedAgain) {
+                throw new TwoAnswers();
+            }
+            isWhole = !hasMore
+                    && connection.stream().noneMatch(v -> v.toLowerCase(Locale.ROOT).contains("close"));
         }
     }
 

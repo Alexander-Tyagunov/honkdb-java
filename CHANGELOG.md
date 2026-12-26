@@ -32,12 +32,23 @@ The first version of the client, for LobsterDB 0.2.0 or later and version 1 of i
 - `Change.renameField` and `Change.renameCollection`. A dry run tells which rules, links and roles change. An old name
   stays reserved: only `reuseNames` with a token that has the role `admin` uses it again. LobsterDB 0.2.0 without this
   part and earlier versions cannot open the database after the first rename.
+- `remember`, `recall` and `forget`: notes that agents and people save for each other. `Change.remember` and
+  `Change.forget` go into a `write` together with other changes. `LobsterException.NoteExists` tells that the topic has
+  another text. `links` names other notes, and `vector` compares meanings from a model of the program. A note is sent
+  one time, also with keys. LobsterDB 0.2.0 without this part and earlier versions cannot open the database after the
+  memory is made.
+- `tryPattern`: the server explains a pattern and tries it on texts and on a field. It is a draft.
+- `schema`: the collections, fields and rules that the token can see.
+- `export`: all rows of a query, one after the other. An export that is not complete ends with an error. It is a draft.
+- `load` and `dryRunLoad`: many changes in one transaction. A `Ref` links to a record that is new in the same load, and
+  `create` makes a new collection. Labels and new collections are a draft.
+- `requestBytes` and `loadBytes` of `info`: the most bytes that the server takes.
 - `LobsterException.SavedAnswerUnavailable`: the write is saved, and the server cannot show its answer again.
 - `schemaKept` after an `undo`, `note` after erased data, and `renamed` in an entry of the history.
 - `uploadFile` with an `ExpectedFile` replaces only the file that the program read.
 - `sha256` of a file in a result and in a download. A download with another content is an error with the code
   `file_hash_mismatch`.
-- `info`: the version of the server and the changes of the schema that it can do.
+- `info`: the version of the server, the changes of the schema that it can do, and if it has a memory.
 - `other` of a write and a dry run has the members of the answer that this version does not read.
 - After a write, a code that this version does not know gives `UnknownOutcome` with every status.
 - A dry run without a readable answer is `UnknownOutcome`.

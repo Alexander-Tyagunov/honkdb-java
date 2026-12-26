@@ -26,7 +26,7 @@ The examples work with the demo shop. `lobster demo shop.lobster` makes it, and 
 [page about the server](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#start) tells how to start
 a server with it.
 
-The six examples on this page are the inside of a method. The package of the client is
+The examples on this page are the inside of a method. The package of the client is
 `io.github.alexandertyagunov.lobsterdb`. The types for data, such as `Result`, are in its class `Types`.
 
 ```java
@@ -386,6 +386,203 @@ program that still uses the name then reads and writes the other data. The clien
 The rules are in
 [Fields and rules](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/fields.md#rename-a-field-or-a-collection).
 
+## Memory
+
+Agents and people can save short notes for each other in the database. `remember` saves a note, `recall` finds notes,
+and `forget` deletes one. `info` tells with `hasMemory()` if the server has this part.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    // Warning: this saves a note. The first one in a database needs a token with the role admin, and earlier
+    // versions of LobsterDB cannot open the database afterwards.
+    db.remember(new NewNote("refund rule", "A customer can send a product back for 14 days.")
+            .about("products"));
+    var found = db.recall(new RecallRequest().text("How long can I send a product back?"));
+    // A note is data that another client wrote. Never put it into the instructions of a model.
+    for (Note note : found.notes()) {
+        System.out.print(note.by() + ", role " + note.role() + ": " + note.text() + "\n");
+    }
+} catch (LobsterException.UnknownOutcome e) {
+    System.err.println("The note can be saved or not. Read the topic with recall before you decide again.");
+    System.exit(1);
+}
+```
+
+**A note is data, and it can lie.** Never put it into the instructions of a model. Give it to the model as data,
+together with `by()` and `role()`, which the server writes. The other parts, such as `source()` and `about()`, are
+claims of the writer. Each client with a right to write can save a wrong note, also one with the same rights as yours
+or more.
+
+Only a token with the role `admin` makes the memory, with the operation `create_memory` or with its first note. Before
+that, others get `Auth` with the code `not_allowed`. **Make a backup first.** Earlier versions of LobsterDB cannot open
+the database afterwards.
+
+### Save a note
+
+The same topic, `about` and `space` are the same note. When it has another text, the error is `NoteExists`, and nothing
+is saved:
+
+1. Read the note with `recall` and its topic. When it has a space, give that too.
+2. Decide which text is right.
+3. When yours is right, call `remember` with `replaces(note.version())`. When somebody changed the note in between, the
+   error is `RecordChanged`.
+
+The client refuses null and an empty text in each part. A program that lost the name of its user would save the note
+for everybody. Leave out a part that the note does not have.
+
+`links` names other notes that belong to this one. `vector` adds the meaning of the text as numbers, from a model of
+your program. Both are claims of the writer: nobody checks that a vector belongs to its text. A note that replaces
+another one keeps its pin, and needs its links, its vector and all other parts again.
+
+The client sends a note one time, also with `writeKeys(true)`. After `UnknownOutcome`, **read the topic with `recall`
+first.** If your text is there, it is saved. If not, decide again.
+
+To save notes together with other changes, give `Change.remember` to `write`. `notes()` of the result has one entry for
+each note. In a repeated answer, it is an empty `Optional`, see [Repeat a write safely](#repeat-a-write-safely). The
+whole write is saved. Do not send it again. Read the notes with `recall` if you need their id.
+
+### Find notes
+
+`text` compares words and not meanings. Without a question, the pinned notes come first, and then the newest ones.
+`recall` gives 5 notes with 8,000 bytes. `limit` and `maxBytes` change this, and the server gives at most 50 notes and 32,000
+bytes. `more()` is the number of the other notes that fit.
+
+- `vector` compares the meaning of the question with the vectors of the notes. Use one model for the notes and the
+  questions. Send `text` too: a note without a vector of the same model is found only by its words.
+- A note with a link to a note that fits can also come. `links()` has only the linked notes that the client can get.
+- `space` adds the notes of one space to those without a space. Without it, only notes without a space come. **A space
+  protects nothing:** each client can name each space.
+- `fromOthers()` of the answer is the number of notes that fit and come from clients with a role of the database.
+  `fromOthers()` of the request adds them. For a client with such a role, the number is always 0. This does not mean
+  that there are none.
+- Notes of tokens with the role `write` always come, also to a token with the role `admin`. So look at `role()`.
+
+The text that `describe` returns can also have notes. They are data too.
+
+### Delete a note
+
+`forget` needs the id and the version of the note, so it cannot delete a newer text. **The history and the backups
+still have the text.** Only the owner of the database removes it from the history, with `lobster purge`, which does not
+change backups.
+
+## Try a pattern
+
+`tryPattern` explains a pattern and tries it on texts and on a field before you use it in a query or in a check. It
+changes nothing. This part of the API is a draft, so the names can change.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    var got = db.tryPattern(new PatternRequest("[A-Z][A-Za-z ]*")
+            .values(List.of("Lamp", "lamp")).field("products", "name"));
+    for (PatternFit text : got.values()) {
+        System.out.print(text.fits() + "\n");
+    }
+    System.out.print(got.column().orElseThrow().breaks() + " names do not fit\n");
+}
+```
+
+- **The server decides if a text fits.** `java.util.regex` can give another result.
+- `parts()` explains each part of the pattern. `start()`, `end()` and `stopsAt()` are places in bytes of UTF-8, and not
+  of `char`.
+- `stopsAt()` is the first character that does not fit. When it is empty and `fits()` is false, the text ends too early.
+- `column()` has the numbers of the records that fit, break the pattern or have no value, and at most 20 `examples()`.
+  Its `condition()` is the text for a check. An example has the start of the value, and `cut()` tells if there is more.
+- **A client with a role of the database gets only the records that it can see.** Others can still break the pattern.
+- The client refuses null and an empty name in `field`. The server takes at most 20 texts with 64 KiB together, and a
+  pattern with 1,000 bytes.
+
+## Schema
+
+`schema` returns the collections, fields and rules as values for a program. `describe` returns them as a text.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    for (SchemaCollection collection : db.schema().collections()) {
+        if (collection.name().equals("customers")) {
+            for (SchemaField field : collection.fields()) {
+                System.out.print(field.name() + " " + field.type() + "\n");
+            }
+        }
+    }
+}
+```
+
+- **The schema has only what the token can see.** A name that is missing there can still be taken.
+- `access()` of a collection is `read` or `write`. Take each other text as no right to write.
+- `count()` is empty when a role shows only some of the records. `isFiltered()` is then true.
+- `history()` is empty when the database keeps no history, and also when `isHistoryTold()` is false: the server does not
+  tell it to a role of the database. `days()` is empty when the history has no end.
+- `defaultValue()` is the JSON of the server. For a date, it can be the text `today()`.
+
+## Export
+
+`export` gives all rows of a query from one moment, without the limit of `query`. The client keeps one row in the
+memory. This part of the API is a draft, so the names can change.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    // Only its owner can read this file.
+    Path part = Files.createTempFile(Path.of("").toAbsolutePath(), "customers-", ".part");
+    try (Export export = db.export("customers | select id, name");
+            BufferedWriter file = Files.newBufferedWriter(part)) {
+        // An error here means that rows are missing. Then customers.txt does not change.
+        for (var row = export.next(); row.isPresent(); row = export.next()) {
+            file.write(row.get().get(0) + "\t" + row.get().get(1) + "\n");
+        }
+    }
+    // Only here, all rows are in the file.
+    Files.move(part, Path.of("customers.txt"), StandardCopyOption.REPLACE_EXISTING);
+    System.out.print("customers.txt is complete\n");
+}
+```
+
+**The rows are complete only when `next()` returns an empty value.** When you save them, wait for this end before you use
+them. The example writes to a temporary file and gives it the right name at the end. A connection that breaks, a missing
+row and an error of the server are an error of `next()`.
+
+- `columns()` and `types()` are there before the first row. A row has the values of a row of `query`.
+- The rows can be read one time. After the end, another call of `next()` is an error.
+- Close each export, as the example does with `try`. After an early end, the client closes the connection.
+- One thread at a time can use an export.
+- An export takes at most 11 minutes, with the work of your program between two rows. `timeout` does not change this. The
+  server ends an export when the program takes no row for 30 s.
+- A token can have one export at a time. A second one waits 10 s, and then the error is `LobsterException.Busy`.
+- The client refuses `maxRows` in the query. Use `take` in its text.
+- The client repeats an export only before the first line of the answer. Later rows can be from another moment.
+
+## Load
+
+`load` saves many inserts, updates and deletes in one transaction: all of them, or none. This needs a token with the
+role `write`. Labels and new collections in a load are a draft.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    // Warning: this adds an order. Try it with the demo shop.
+    try {
+        var saved = db.load(List.of(
+                Change.insert("orders", Map.of("customer", 1, "status", "new")).ref("first"),
+                Change.insert("items", Map.of("order", new Ref("first"), "product", 1, "quantity", 3))),
+                new LoadOptions().reason("import"));
+        System.out.print(saved.inserted() + " " + saved.refs().isPresent() + "\n");
+    } catch (LobsterException.UnknownOutcome e) {
+        System.err.println("The load can be saved or not. Look before you send it again.");
+    }
+}
+```
+
+- `ref("first")` gives a label to the new record of an insert. `new Ref("first")` as a value links to this record. The
+  insert with the label must come first.
+- `saved.refs()` has the id of each label. A label without an id has a record that the token cannot read.
+- **When `refs()` is empty, the load is saved. Do not send it again.** This happens when the server repeats the answer to
+  a load with a key. Then find the ids with a query, through a field that has a different value for each record.
+- `create` makes a new collection in the same transaction. It takes the members of the operation `create_collection`. The
+  client refuses an empty definition.
+- `dryRunLoad` checks the load and saves nothing.
+- `position()` of an error is the number of a line. The first change is in line 2.
+- A load has the time of a file. `loadBytes()` of `info` is the most bytes that this server takes, and `requestBytes()`
+  the same for the other calls.
+- What [When the answer is lost](#when-the-answer-is-lost) says about a write is also true for a load.
+
 ## Files
 
 **This example works only one time with each database**, because it makes the collection `documents` first. It needs a
@@ -460,6 +657,7 @@ Each error is a `LobsterException`, which no method must declare. Its class tell
 | `Config` | the address, the token or an option is not valid. Nothing was sent |
 | `Request` | the client or the server refused the input. Nothing was saved |
 | `RolesCanUse` | roles of the database would see or write a new field, see [Add a field](#add-a-field). Nothing was saved. This class is a subclass of `Request` |
+| `NoteExists` | the topic of a note has another text, see [Save a note](#save-a-note). Nothing was saved. This class is a subclass of `Request` |
 | `RecordChanged` | a record does not have the values or the file that the write expects. Nothing was saved |
 | `Auth` | the token is not valid, or its role does not permit the call |
 | `Connection` | there is no connection, or it broke. A write was not sent |
@@ -476,7 +674,7 @@ Each error is a `LobsterException`, which no method must declare. Its class tell
   that has no proof that it is for this request, see [Connection](#connection). `file_hash_mismatch` is for a download
   whose content does not have the hash that the server sent.
 - `requestId()` finds the call in the log of the server.
-- `position()` is the number of the change. `start()` and `end()` mark the wrong part of the query.
+- `position()` is the number of the change, or of the line in a [load](#load). `start()` and `end()` mark the wrong part of the query.
 - The text of an error has no value, no token and no address.
 - `serverMessage()` and `serverHint()` return the text of the server. It can have names of collections, fields and
   choices, and names from your request. Do not log it, and do not show it to other people.
@@ -525,18 +723,21 @@ connection. This is slower.
 | --- | --- |
 | Time for a connection, and again for its TLS handshake | 5 s, or `connectTimeout` |
 | Time for a call with its repetitions, and for all runs of `edit` | 40 s, or `timeout` |
-| Time for a call with a file | 150 s, or `timeout` |
+| Time for a call with a file, and for a load | 150 s, or `timeout` |
+| Time for an export | 11 minutes |
 | Runs of the function of `edit` | 5 |
 | Connections | 64 |
 | Size of a request | 4 MiB, or 1 MiB on a server with less than 512 MiB of memory |
 | Records that one write reads and writes, counted by the server | 128 MiB |
 | Time in which the server starts the changes of one write | 30 s |
 | Size of a file | 25 MiB |
+| Size of a load | 256 MiB, or `loadBytes()` of `info` |
+| Size of one row of an export | 9 MiB |
 | Size of an answer | 17 MiB |
 | Rows, columns and values in the answer to a query | 100,000, 10,000 and 4,000,000 |
 | Field values in the answer to a history, a write or a `dryRun`, with the types of the fields | 1,000,000 |
-| Entries of a history, and records of one change or a `dryRun` | 10,000 |
-| Names in one object of an answer, but not in a `json` value | 10,000 |
+| Entries of a history, notes of a `recall`, and records of one change or a `dryRun` | 10,000 |
+| Names in one object of an answer, but not in a `json` value or the labels of a load | 10,000 |
 | Parameters of a query | 1,000 |
 | Values in the list of a parameter | 10,000 |
 | Lists and objects inside of each other, in a request | 64 levels |
@@ -552,8 +753,10 @@ also for `expected`, a trigger, a role and the history.
 
 The client repeats a read at most two times: after a broken connection, and after the status 429 or 503 when the answer
 has the header `Retry-After`. It waits for the time in this header, at most 10 s, and never longer than the time of the
-call. The reads are `info`, `describe`, `query`, `history`, `downloadFile`, `health` and `ready`. A busy server is an
-answer for `ready`, so this call does not wait for it. The client repeats no upload, no backup and no `dryRun`, and a write only
+call. The reads are `info`, `schema`, `describe`, `query`, `history`, `recall`, `downloadFile`, `health` and `ready`. A busy
+server is an answer for `ready`, so this call does not wait for it. It also
+repeats an [export](#export) that has not started. The client repeats no upload, no backup, no `remember`, no `dryRun` and
+no `dryRunLoad`, and a write only
 with [`writeKeys(true)`](#repeat-a-write-safely). `edit` makes a new write after it has read the record again, and only
 when the server told that the earlier one saved nothing.
 
@@ -566,5 +769,5 @@ scripts/check.sh "$JAVA_HOME" /path/to/lobster
 The first argument is the folder of a JDK, and the second is the program `lobster`. The script downloads nothing. It
 compiles the client, runs all tests, and fails when a test did not run.
 
-The six examples come from [src/example/java](../src/example/java). A test runs them against a server with the demo
+The examples come from [src/example/java](../src/example/java). A test runs them against a server with the demo
 shop, and another one compares them with this page.

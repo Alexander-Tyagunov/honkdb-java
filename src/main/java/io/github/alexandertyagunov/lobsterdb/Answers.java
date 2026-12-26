@@ -1,6 +1,7 @@
 package io.github.alexandertyagunov.lobsterdb;
 
 import io.github.alexandertyagunov.lobsterdb.JsonReader.Wrong;
+import io.github.alexandertyagunov.lobsterdb.Memory.SavedNote;
 import io.github.alexandertyagunov.lobsterdb.Types.AddedField;
 import io.github.alexandertyagunov.lobsterdb.Types.Backup;
 import io.github.alexandertyagunov.lobsterdb.Types.Change;
@@ -41,39 +42,46 @@ final class Answers {
     /** An answer of 17 MiB could have many more empty values, and each one needs much more memory than text. */
     private static final int MAX_VALUES = 4_000_000;
     private static final int MAX_FIELDS = 1_000_000;
-    private static final int MAX_ENTRIES = 10_000;
+    static final int MAX_ENTRIES = 10_000;
 
     /** The names that this client reads in an answer. */
     static final Set<String> NAMES = Set.of(
-            "added_fields", "after", "at", "before", "by", "change", "changes", "code", "collection", "columns",
-            "committed", "defaults", "defaults_complete", "dry_run", "elapsed_us", "end", "error", "field", "file",
-            "filled", "hint", "id", "idempotency", "inserted_ids", "links_changed", "message", "more", "name",
-            "note", "older_versions", "outside", "plan", "position", "reason", "record", "records", "renamed",
-            "reuse_risk", "roles_changed", "roles_not_changed", "rows", "rules", "rules_changed", "scanned", "schema",
-            "schema_changes", "schema_kept", "second_links", "seconds", "sha256", "size", "start", "states", "stats",
-            "target", "to", "triggers", "truncated", "type", "types", "undoes", "use", "version", "visible_to_roles",
-            "writable_by_roles");
+            "about", "access", "added_fields", "after", "also", "at", "auto", "before", "breaks", "by", "caller",
+            "can_remember", "change", "changed", "changes", "checks", "choices", "code", "collection", "collections",
+            "column", "columns", "committed", "computed", "condition", "count", "created", "cut", "database_role",
+            "days", "default", "default_expression", "defaults", "defaults_complete", "deleted", "dry_run",
+            "elapsed_us", "empty", "end", "error", "examples", "expression", "field", "fields", "file", "filled",
+            "fits", "from_others", "hint", "history", "id", "idempotency", "indexed", "inserted", "inserted_ids",
+            "is_filtered", "level", "limits", "links", "links_changed", "load_bytes", "memory", "message", "more",
+            "name", "note", "notes", "older_versions", "outside", "parts", "pinned", "plan", "position", "reason",
+            "record", "records", "refs", "refs_complete", "renamed", "request_bytes", "required", "reuse_risk",
+            "role", "roles_changed", "roles_not_changed", "rows", "rules", "rules_changed", "scanned", "schema",
+            "schema_changes", "schema_kept", "second_links", "seconds", "sha256", "size", "source", "space", "start",
+            "states", "stats", "stops_at", "target", "text", "to", "topic", "triggers", "truncated", "type", "types",
+            "undoes", "unique", "unique_together", "until", "updated", "use", "values", "version",
+            "visible_to_roles", "writable_by_roles", "zone");
 
     /** What the reader must know about the changes of a request. */
-    record Asked(int changes, boolean addsFields, boolean renames) {
+    record Asked(int changes, int notes, boolean addsFields, boolean renames) {
         static Asked by(List<Change> changes) {
             Set<String> operations = new HashSet<>();
             changes.forEach(change -> operations.add(change.operation));
-            return new Asked(changes.size(), operations.contains(Change.ADD_FIELDS),
+            int notes = (int) changes.stream().filter(change -> change.operation.equals(Notes.REMEMBER)).count();
+            return new Asked(changes.size(), notes, operations.contains(Change.ADD_FIELDS),
                     operations.contains(Change.RENAME_FIELD) || operations.contains(Change.RENAME_COLLECTION));
         }
     }
 
     private Answers() {}
 
-    private static void object(byte[] body, Function<JsonReader, Consumer<String>> member) {
+    static void object(byte[] body, Function<JsonReader, Consumer<String>> member) {
         JsonReader.read(body, JsonReader.MAX_ANSWER_DEPTH, in -> {
             in.members(NAMES, member.apply(in));
             return null;
         });
     }
 
-    private static <T> T needed(T value) {
+    static <T> T needed(T value) {
         if (value == null) {
             throw new Wrong();
         }
@@ -105,16 +113,41 @@ final class Answers {
         } else if (stats.rows() * width > MAX_VALUES) {
             throw Wrong.tooMany("values", MAX_VALUES);
         }
-        List<Function<JsonReader, Object>> readers = new ArrayList<>(width);
-        for (String type : read.types) {
-            // A query can return a parameter of the caller, and this can be a 0 with the type of a link.
-            readers.add(type.startsWith("link ") ? JsonReader::idOrZero : Values.reader(type));
-        }
+        List<Function<JsonReader, Object>> readers = readers(read.types);
         List<List<Object>> rows = needed(read.rows).array((int) stats.rows(), in -> row(in, readers));
         if (rows.size() != stats.rows()) {
             throw new Wrong();
         }
         return new Result(read.columns, read.types, rows, stats, requestId);
+    }
+
+    /** One reader for each column. */
+    static List<Function<JsonReader, Object>> readers(List<String> types) {
+        List<Function<JsonReader, Object>> readers = new ArrayList<>(types.size());
+        for (String type : types) {
+            // A query can return a parameter of the caller, and this can be a 0 with the type of a link.
+            readers.add(type.startsWith("link ") ? JsonReader::idOrZero : Values.reader(type));
+        }
+        return readers;
+    }
+
+    /** Reads the first line of an export: the columns and their types. */
+    static List<List<String>> head(byte[] line) {
+        var read = new Object() {
+            List<String> columns;
+            List<String> types;
+        };
+        object(line, in -> name -> {
+            switch (name) {
+                case "columns" -> read.columns = in.array("columns", MAX_COLUMNS, JsonReader::string);
+                case "types" -> read.types = in.array("columns", MAX_COLUMNS, JsonReader::string);
+                default -> in.skip();
+            }
+        });
+        if (needed(read.columns).size() != needed(read.types).size()) {
+            throw new Wrong();
+        }
+        return List.of(List.copyOf(read.columns), List.copyOf(read.types));
     }
 
     /** The JSON of each value in the only row, for a result that {@link #result} has read. */
@@ -130,7 +163,7 @@ final class Answers {
         return texts;
     }
 
-    private static List<Object> row(JsonReader in, List<Function<JsonReader, Object>> readers) {
+    static List<Object> row(JsonReader in, List<Function<JsonReader, Object>> readers) {
         List<Object> row = new ArrayList<>(readers.size());
         in.items(() -> {
             if (row.size() == readers.size()) {
@@ -189,6 +222,7 @@ final class Answers {
             List<Renamed> renamed;
             boolean isSchemaKept;
             String note = "";
+            List<SavedNote> notes;
             final Map<String, Json> other = new LinkedHashMap<>();
         };
         object(body, in -> name -> {
@@ -205,6 +239,7 @@ final class Answers {
                 case "renamed" -> read.renamed = read.records.list(in, read.records::renamed);
                 case "schema_kept" -> read.isSchemaKept = in.bool();
                 case "note" -> read.note = in.string();
+                case "notes" -> read.notes = in.array(asked.notes, one -> Notes.saved(one, false));
                 default -> read.other.put(name, in.json());
             }
         });
@@ -219,7 +254,8 @@ final class Answers {
                 told(isTold, read.fields), told(isTold, read.links),
                 told(read.renamed != null || !asked.renames && !isReplayed, read.renamed),
                 read.isSchemaKept || !isReplayed ? Optional.of(read.isSchemaKept) : Optional.empty(), sent(read.note),
-                Collections.unmodifiableMap(read.other), isReplayed, requestId);
+                Notes.told(read.notes, asked.notes, isReplayed), Collections.unmodifiableMap(read.other),
+                isReplayed, requestId);
     }
 
     /**
@@ -235,7 +271,7 @@ final class Answers {
         return isTold ? Optional.of(list == null ? List.of() : list) : Optional.empty();
     }
 
-    private static Optional<String> sent(String text) {
+    static Optional<String> sent(String text) {
         return text.isEmpty() ? Optional.empty() : Optional.of(text);
     }
 
@@ -282,6 +318,9 @@ final class Answers {
             String version = "";
             List<String> changes = List.of();
             Duration life = Duration.ZERO;
+            boolean hasMemory;
+            long requestBytes;
+            long loadBytes;
         };
         object(body, in -> outer -> {
             switch (outer) {
@@ -289,13 +328,22 @@ final class Answers {
                 case "schema_changes" ->
                         read.changes = in.array("schema changes", MAX_ENTRIES, JsonReader::string);
                 case "idempotency" -> read.life = keyLife(in);
+                case "memory" -> read.hasMemory = in.bool();
+                case "limits" -> in.members(NAMES, name -> {
+                    switch (name) {
+                        case "request_bytes" -> read.requestBytes = in.count();
+                        case "load_bytes" -> read.loadBytes = in.count();
+                        default -> in.skip();
+                    }
+                });
                 default -> in.skip();
             }
         });
         if (read.changes.contains("")) {
             throw new Wrong();
         }
-        return new ServerInfo(read.version, read.changes, read.life, requestId);
+        return new ServerInfo(read.version, read.changes, read.life, read.hasMemory, read.requestBytes,
+                read.loadBytes, requestId);
     }
 
     private static SecondLink secondLink(JsonReader in) {
@@ -328,8 +376,8 @@ final class Answers {
             switch (name) {
                 case "committed" -> is[0] = in.bool();
                 case "dry_run" -> is[1] = in.bool();
-                case "types", "records", "triggers", "added_fields", "second_links", "renamed", "roles_changed" ->
-                        in.pass();
+                case "types", "records", "triggers", "added_fields", "second_links", "renamed", "roles_changed",
+                        "notes" -> in.pass();
                 case "more" -> {
                     if (!in.isNull()) {
                         JsonReader.integer(in.number());
@@ -354,6 +402,7 @@ final class Answers {
             String outside = "";
             String olderVersions = "";
             String reuseRisk = "";
+            List<SavedNote> notes;
             boolean isSchemaKept;
             final Map<String, Json> other = new LinkedHashMap<>();
         };
@@ -371,6 +420,7 @@ final class Answers {
                 case "older_versions" -> read.olderVersions = in.string();
                 case "reuse_risk" -> read.reuseRisk = in.string();
                 case "schema_kept" -> read.isSchemaKept = in.bool();
+                case "notes" -> read.notes = in.array(asked.notes, one -> Notes.saved(one, true));
                 case "committed", "dry_run" -> in.bool();
                 default -> read.other.put(name, in.json());
             }
@@ -382,7 +432,7 @@ final class Answers {
                 changes, read.more, read.triggers, told(isTold, read.fields), told(isTold, read.links),
                 told(read.renamed != null || !asked.renames, read.renamed), Optional.ofNullable(read.roles),
                 sent(read.outside), sent(read.olderVersions), sent(read.reuseRisk), read.isSchemaKept,
-                Collections.unmodifiableMap(read.other), requestId);
+                Notes.told(read.notes, asked.notes, false), Collections.unmodifiableMap(read.other), requestId);
     }
 
     /** Reads a history. The collection is that of a request for one record. */

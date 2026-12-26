@@ -114,8 +114,8 @@ final class RenameTest {
                         Optional.of(List.of("q"))),
                 new Renamed("a", Optional.empty(), "d", 0, 0, Optional.empty(), Optional.empty()));
         AtomicReference<String> next = new AtomicReference<>();
-        try (FakeServer fake = new FakeServer((request, out) -> write(out, next.get()));
-                Client client = new Client(fake.address(), TOKEN)) {
+        try (FakeServer fake = FakeServer.withKeys((request, out) -> write(out, next.get()));
+                Client client = fake.clientWithKeys()) {
             next.set(dryRun(NAMED + ",\"outside\":\"1\",\"older_versions\":\"2\",\"reuse_risk\":\"3\","
                     + "\"roles_changed\":[\"r\"],\"schema_kept\":true"));
             var dry = client.dryRun(RENAMES);
@@ -172,8 +172,8 @@ final class RenameTest {
     static void whatIsNotTold() throws Exception {
         Change raw = Change.operation("rename_collection", Map.of("collection", "a", "to", "b"));
         AtomicReference<String> next = new AtomicReference<>();
-        try (FakeServer fake = new FakeServer((request, out) -> write(out, next.get()));
-                Client client = new Client(fake.address(), TOKEN)) {
+        try (FakeServer fake = FakeServer.withKeys((request, out) -> write(out, next.get()));
+                Client client = fake.clientWithKeys()) {
             for (Row row : List.of(
                     new Row("insert", INSERT, "", true, false), new Row("insert, repeated", INSERT, "", false, true),
                     new Row("rename", RENAMES, "", false, false),

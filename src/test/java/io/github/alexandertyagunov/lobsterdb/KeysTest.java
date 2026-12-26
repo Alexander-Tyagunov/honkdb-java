@@ -48,13 +48,13 @@ final class KeysTest {
     private KeysTest() {}
 
     /** One write that the server got. The connection is the stream of its answers. */
-    private record Got(String key, String check, String body, String token, Object connection) {}
+    record Got(String key, String check, String body, String token, Object connection) {}
 
     /**
      * Saves the changes of a key one time, as LobsterDB does. The steps tell what happens to each answer to a write.
      * After the last one, each answer arrives.
      */
-    private static final class KeyServer implements AutoCloseable {
+    static final class KeyServer implements AutoCloseable {
         /** The answer about keys: a body, a status, or "lost". */
         volatile String info;
         volatile Runnable onInfo = () -> {};
@@ -162,7 +162,7 @@ final class KeysTest {
     }
 
     /** The error of a write that can be saved. It has nothing of a later try. */
-    private static void isOpen(String name, Tests.Action action) {
+    static void isOpen(String name, Tests.Action action) {
         UnknownOutcome error = fails(UnknownOutcome.class, name, action);
         equal(name + ": the status of a later try", 0, error.status());
     }

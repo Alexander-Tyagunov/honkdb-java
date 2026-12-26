@@ -42,8 +42,8 @@ final class IdsTest {
     @Test
     static void idsOfAnAnswer() throws Exception {
         AtomicReference<String> next = new AtomicReference<>("");
-        try (FakeServer fake = new FakeServer((request, out) -> write(out, next.get()));
-                Client client = new Client(fake.address(), TOKEN)) {
+        try (FakeServer fake = FakeServer.withKeys((request, out) -> write(out, next.get()));
+                Client client = fake.clientWithKeys()) {
             List<Change> two = List.of(INSERT.get(0), INSERT.get(0));
             interface Writer {
                 WriteResult write(String headers, String ids, String more);
@@ -85,7 +85,11 @@ final class IdsTest {
         }
     }
 
-    /** Gets the id 0 from the real server. The client has no keys yet, so a proxy adds them. */
+    private static Client withKeys(FakeServer proxy, String token) {
+        return Client.builder(proxy.address(), token).writeKeys(true).build();
+    }
+
+    /** Gets the id 0 from the real server. A proxy gives each write the same key. */
     @Test
     static void server_RepeatedAnswers() throws Exception {
         AtomicReference<String> last = new AtomicReference<>("");
@@ -110,9 +114,9 @@ final class IdsTest {
                 raw.flush();
                 return false;
             };
-            try (FakeServer proxy = new FakeServer(handler);
-                    Client all = new Client(proxy.address(), server.token("all", "write"));
-                    Client anna = new Client(proxy.address(), server.token("anna", "own"))) {
+            try (FakeServer proxy = FakeServer.withInfo(handler);
+                    Client all = withKeys(proxy, server.token("all", "write"));
+                    Client anna = withKeys(proxy, server.token("anna", "own"))) {
                 List<OptionalLong> first = twoNotes(all);
                 List<OptionalLong> own = twoNotes(anna);
                 isTrue("a first answer", !last.get().toLowerCase(Locale.ROOT).contains("lobster-replayed"));

@@ -73,6 +73,9 @@ final class ContractTest {
                 new Outcome(409, Marks.BOTH, "not_unique", request, request),
                 new Outcome(409, Marks.BOTH, "key_reused", request, request),
                 new Outcome(400, Marks.BOTH, "same_name", request, request),
+                new Outcome(409, Marks.BOTH, "note_exists", LobsterException.NoteExists.class,
+                        LobsterException.NoteExists.class),
+                new Outcome(400, Marks.BOTH, "note_exists", request, request),
                 new Outcome(403, Marks.BOTH, "owner_only", auth, auth),
                 new Outcome(409, Marks.BOTH, "name_retired", request, request),
                 new Outcome(422, Marks.BOTH, "too_many_renames", request, request),
@@ -247,7 +250,7 @@ final class ContractTest {
             equal("write",
                     new WriteResult(List.of(OptionalLong.of(9)), 41, List.of(new Defaults("orders", 9, want)), true,
                             null, Optional.of(List.of()), Optional.of(List.of()), Optional.of(List.of()),
-                            Optional.of(false), Optional.empty(), Map.of(), false, ID),
+                            Optional.of(false), Optional.empty(), Optional.of(List.of()), Map.of(), false, ID),
                     client.write(INSERT));
 
             List<RecordChange> changes = List.of(
@@ -260,8 +263,8 @@ final class ContractTest {
             equal("dry run",
                     new DryRunResult(
                             changes, 2, null, Optional.of(List.of()), Optional.of(List.of()), Optional.of(List.of()),
-                            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), false, Map.of(),
-                            ID),
+                            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), false,
+                            Optional.of(List.of()), Map.of(), ID),
                     client.dryRun(INSERT));
 
             String entry = "\"change\":41,\"at\":\"2026-12-24T04:33:42.5Z\",\"by\":\"web\","
