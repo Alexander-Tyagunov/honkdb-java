@@ -9,6 +9,7 @@ import io.github.alexandertyagunov.lobsterdb.Cases.Num;
 import io.github.alexandertyagunov.lobsterdb.Memory.NewNote;
 import io.github.alexandertyagunov.lobsterdb.Memory.RecallRequest;
 import io.github.alexandertyagunov.lobsterdb.Memory.Vector;
+import io.github.alexandertyagunov.lobsterdb.Patterns.PatternRequest;
 import io.github.alexandertyagunov.lobsterdb.ServerTest.RealServer;
 import io.github.alexandertyagunov.lobsterdb.Tests.Test;
 import io.github.alexandertyagunov.lobsterdb.Types.Change;
@@ -329,6 +330,19 @@ final class ConformanceTest {
                 client.recall(part);
                 return 0;
             };
+        } else if (call.equals("POST /v1/pattern") && Set.of("pattern", "values", "column").containsAll(names)) {
+            return () -> {
+                PatternRequest part = new PatternRequest((String) body.get("pattern"));
+                if (body.containsKey("values")) {
+                    part = part.values(Cases.list(body.get("values")).stream().map(String.class::cast).toList());
+                }
+                if (body.containsKey("column")) {
+                    Map<String, Object> column = Cases.object(body.get("column"));
+                    part = part.field((String) column.get("collection"), (String) column.get("field"));
+                }
+                client.tryPattern(part);
+                return 0;
+            };
         } else if (call.equals("GET /v1/info")) {
             return () -> {
                 client.info();
@@ -489,6 +503,7 @@ final class ConformanceTest {
                 "health", Client::health, "ready", Client::ready));
         calls.put("info", Client::info);
         calls.put("recall", client -> client.recall(new RecallRequest()));
+        calls.put("pattern", client -> client.tryPattern(new PatternRequest("a")));
         calls.put("remember", client -> client.remember(new NewNote("a", "b")));
         calls.put("forget", client -> client.forget(1, 1));
         Set<String> repeated = new TreeSet<>();
@@ -510,7 +525,7 @@ final class ConformanceTest {
                 }
             }
         }
-        equal("repeated", Set.of("describe", "download", "health", "history", "info", "query", "recall"),
-                repeated);
+        equal("repeated", Set.of("describe", "download", "health", "history", "info", "pattern", "query",
+                "recall"), repeated);
     }
 }

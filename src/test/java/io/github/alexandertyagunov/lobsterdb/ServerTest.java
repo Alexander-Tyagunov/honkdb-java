@@ -414,6 +414,7 @@ final class ServerTest {
     }
 
     private static final String NOTE = "admin, role admin: A customer can send a product back for 14 days.\n";
+    private static final String PATTERN = "true\nfalse\n0 names do not fit\n";
 
     @Test
     static void server_Examples() throws Exception {
@@ -425,7 +426,7 @@ final class ServerTest {
             String out = runExamples("http://127.0.0.1:" + server.port, server.token("admin"));
             String after = products(client);
             Object count = client.query("products | agg count()").rows().get(0).get(0);
-            equal("output", "3\n1\n" + after + "country " + count + " Optional[[]]\n" + NOTE, out);
+            equal("output", "3\n1\n" + after + "country " + count + " Optional[[]]\n" + NOTE + PATTERN, out);
             equal("the new file", "24.50 EUR\npaid\n", new String(
                     client.downloadFile(new FilePlace("documents", 1, "scan")).content(), StandardCharsets.UTF_8));
             isTrue("the write changed nothing", !after.equals(before) && after.contains("Lamp 24.5\n"));
@@ -493,6 +494,10 @@ final class ServerTest {
                         + "\"A customer can send a product back for 14 days.\",\"by\":\"admin\",\"role\":\"admin\","
                         + "\"version\":1,\"created\":\"2026-12-25T18:00:00Z\","
                         + "\"updated\":\"2026-12-25T18:00:00Z\"}]}"));
+        answers.put("POST /v1/pattern {\"pattern\":\"[A-Z][A-Za-z ]*\",\"values\":[\"Lamp\",\"lamp\"],\"column\":"
+                        + "{\"collection\":\"products\",\"field\":\"name\"}}",
+                json("{\"parts\":[],\"values\":[{\"fits\":true},{\"fits\":false,\"stops_at\":0}],\"column\":{"
+                        + "\"fits\":3,\"breaks\":0,\"empty\":0,\"examples\":[],\"condition\":\"\"}}"));
         FakeServer.Handler handler = (request, out) -> {
             boolean isWrite = request.target().equals("/v1/write");
             String got = request.method() + " " + request.target() + " "
@@ -503,7 +508,7 @@ final class ServerTest {
             return FakeServer.write(out, isGood ? answer : FakeServer.answer(400, "text/plain", "", ""));
         };
         try (FakeServer fake = new FakeServer(handler)) {
-            equal("output", "3\n1\nPen 24.5\nLamp 24.5\ncountry 2 Optional[[sales]]\n" + NOTE,
+            equal("output", "3\n1\nPen 24.5\nLamp 24.5\ncountry 2 Optional[[sales]]\n" + NOTE + PATTERN,
                     runExamples(fake.address(), TOKEN));
         }
     }
@@ -524,7 +529,7 @@ final class ServerTest {
         List<String> command = new ArrayList<>(List.of(Tests.program("javac"), "-proc:none", "-cp",
                 System.getProperty("java.class.path"), "-d", folder.toString()));
         List<String> names = List.of("WriteExample", "QueryExample", "EditExample", "FilesExample", "AddFieldsExample",
-                "ReplaceFileExample", "MemoryExample");
+                "ReplaceFileExample", "MemoryExample", "PatternExample");
         for (String name : names) {
             Path file = folder.resolve(name + ".java");
             String source = Files.readString(Path.of("src/example/java", name + ".java"));

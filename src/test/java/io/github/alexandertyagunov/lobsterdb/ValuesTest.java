@@ -223,7 +223,8 @@ final class ValuesTest {
             for (Runnable reader : List.<Runnable>of(() -> Answers.result(body, ""),
                     () -> Answers.dryRun(body, asked, ""), () -> Answers.history(body, "a", false, ""),
                     () -> Answers.written(body, asked, false, ""), () -> Answers.info(body, ""),
-                    () -> Answers.keyLife(body), () -> Notes.recalled(body, ""))) {
+                    () -> Answers.keyLife(body), () -> Notes.recalled(body, ""),
+                    () -> Patterns.read(body, new Patterns.PatternRequest("a"), ""))) {
                 try {
                     reader.run();
                     read++;

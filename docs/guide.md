@@ -465,6 +465,32 @@ The text that `describe` returns can also have notes. They are data too.
 still have the text.** Only the owner of the database removes it from the history, with `lobster purge`, which does not
 change backups.
 
+## Try a pattern
+
+`tryPattern` explains a pattern and tries it on texts and on a field before you use it in a query or in a check. It
+changes nothing. This part of the API is a draft, so the names can change.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+    var got = db.tryPattern(new PatternRequest("[A-Z][A-Za-z ]*")
+            .values(List.of("Lamp", "lamp")).field("products", "name"));
+    for (PatternFit text : got.values()) {
+        System.out.print(text.fits() + "\n");
+    }
+    System.out.print(got.column().orElseThrow().breaks() + " names do not fit\n");
+}
+```
+
+- **The server decides if a text fits.** `java.util.regex` can give another result.
+- `parts()` explains each part of the pattern. `start()`, `end()` and `stopsAt()` are places in bytes of UTF-8, and not
+  of `char`.
+- `stopsAt()` is the first character that does not fit. When it is empty and `fits()` is false, the text ends too early.
+- `column()` has the numbers of the records that fit, break the pattern or have no value, and at most 20 `examples()`.
+  Its `condition()` is the text for a check. An example has the start of the value, and `cut()` tells if there is more.
+- **A client with a role of the database gets only the records that it can see.** Others can still break the pattern.
+- The client refuses null and an empty name in `field`. The server takes at most 20 texts with 64 KiB together, and a
+  pattern with 1,000 bytes.
+
 ## Files
 
 **This example works only one time with each database**, because it makes the collection `documents` first. It needs a

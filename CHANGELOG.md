@@ -37,6 +37,7 @@ The first version of the client, for LobsterDB 0.2.0 or later and version 1 of i
   another text. `links` names other notes, and `vector` compares meanings from a model of the program. A note is sent
   one time, also with keys. LobsterDB 0.2.0 without this part and earlier versions cannot open the database after the
   memory is made.
+- `tryPattern`: the server explains a pattern and tries it on texts and on a field. It is a draft.
 - `LobsterException.SavedAnswerUnavailable`: the write is saved, and the server cannot show its answer again.
 - `schemaKept` after an `undo`, `note` after erased data, and `renamed` in an entry of the history.
 - `uploadFile` with an `ExpectedFile` replaces only the file that the program read.

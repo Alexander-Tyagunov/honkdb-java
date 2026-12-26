@@ -46,15 +46,16 @@ final class Answers {
 
     /** The names that this client reads in an answer. */
     static final Set<String> NAMES = Set.of(
-            "about", "added_fields", "after", "also", "at", "before", "by", "change", "changed", "changes", "code",
-            "collection", "columns", "committed", "created", "defaults", "defaults_complete", "dry_run",
-            "elapsed_us", "end", "error", "field", "file", "filled", "from_others", "hint", "id", "idempotency",
-            "inserted_ids", "links", "links_changed", "memory", "message", "more", "name", "note", "notes",
-            "older_versions", "outside", "pinned", "plan", "position", "reason", "record", "records", "renamed",
-            "reuse_risk", "role", "roles_changed", "roles_not_changed", "rows", "rules", "rules_changed", "scanned",
-            "schema", "schema_changes", "schema_kept", "second_links", "seconds", "sha256", "size", "source", "space",
-            "start", "states", "stats", "target", "text", "to", "topic", "triggers", "truncated", "type", "types",
-            "undoes", "until", "updated", "use", "version", "visible_to_roles", "writable_by_roles");
+            "about", "added_fields", "after", "also", "at", "before", "breaks", "by", "change", "changed", "changes",
+            "code", "collection", "column", "columns", "committed", "condition", "created", "cut", "defaults",
+            "defaults_complete", "dry_run", "elapsed_us", "empty", "end", "error", "examples", "field", "file",
+            "filled", "fits", "from_others", "hint", "id", "idempotency", "inserted_ids", "level", "links",
+            "links_changed", "memory", "message", "more", "name", "note", "notes", "older_versions", "outside",
+            "parts", "pinned", "plan", "position", "reason", "record", "records", "renamed", "reuse_risk", "role",
+            "roles_changed", "roles_not_changed", "rows", "rules", "rules_changed", "scanned", "schema",
+            "schema_changes", "schema_kept", "second_links", "seconds", "sha256", "size", "source", "space", "start",
+            "states", "stats", "stops_at", "target", "text", "to", "topic", "triggers", "truncated", "type", "types",
+            "undoes", "until", "updated", "use", "values", "version", "visible_to_roles", "writable_by_roles");
 
     /** What the reader must know about the changes of a request. */
     record Asked(int changes, int notes, boolean addsFields, boolean renames) {

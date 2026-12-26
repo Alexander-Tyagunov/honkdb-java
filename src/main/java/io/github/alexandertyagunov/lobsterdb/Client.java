@@ -11,6 +11,8 @@ import io.github.alexandertyagunov.lobsterdb.Memory.NewNote;
 import io.github.alexandertyagunov.lobsterdb.Memory.RecallRequest;
 import io.github.alexandertyagunov.lobsterdb.Memory.Recalled;
 import io.github.alexandertyagunov.lobsterdb.Memory.SavedNote;
+import io.github.alexandertyagunov.lobsterdb.Patterns.PatternRequest;
+import io.github.alexandertyagunov.lobsterdb.Patterns.PatternResult;
 import io.github.alexandertyagunov.lobsterdb.Transport.Answer;
 import io.github.alexandertyagunov.lobsterdb.Transport.Call;
 import io.github.alexandertyagunov.lobsterdb.Types.Backup;
@@ -429,6 +431,18 @@ public final class Client implements AutoCloseable {
         needStack();
         Answer answer = transport.send(post("recall", "/v1/recall", request.members, true, true));
         return read("recall", answer.body(), () -> Notes.recalled(answer.body(), answer.requestId()));
+    }
+
+    /**
+     * Explains a pattern and tries it on texts and on a field. It changes nothing.
+     *
+     * <p>Ask the server, and do not use {@link java.util.regex.Pattern} for it: the two can give different results.
+     */
+    public PatternResult tryPattern(PatternRequest request) {
+        needStack();
+        String operation = "try pattern";
+        Answer answer = transport.send(post(operation, "/v1/pattern", request.members(), true, true));
+        return read(operation, answer.body(), () -> Patterns.read(answer.body(), request, answer.requestId()));
     }
 
     /** Checks the changes and shows what they would do. It saves nothing. */

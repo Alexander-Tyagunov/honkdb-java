@@ -18,6 +18,11 @@ import io.github.alexandertyagunov.lobsterdb.Memory.Note;
 import io.github.alexandertyagunov.lobsterdb.Memory.RecallRequest;
 import io.github.alexandertyagunov.lobsterdb.Memory.Recalled;
 import io.github.alexandertyagunov.lobsterdb.Memory.Vector;
+import io.github.alexandertyagunov.lobsterdb.Patterns.PatternColumn;
+import io.github.alexandertyagunov.lobsterdb.Patterns.PatternExample;
+import io.github.alexandertyagunov.lobsterdb.Patterns.PatternPart;
+import io.github.alexandertyagunov.lobsterdb.Patterns.PatternRequest;
+import io.github.alexandertyagunov.lobsterdb.Patterns.PatternResult;
 import io.github.alexandertyagunov.lobsterdb.Tests.Test;
 import io.github.alexandertyagunov.lobsterdb.Types.Appointment;
 import io.github.alexandertyagunov.lobsterdb.Types.Backup;
@@ -216,7 +221,12 @@ final class SecurityTest {
                 VALUE, 1,
                 Instant.EPOCH, Instant.EPOCH);
         NewNote newNote = new NewNote(VALUE, VALUE).about(VALUE);
-        return List.of(note, new Recalled(List.of(note), 0, 0, ID), newNote, Change.remember(newNote),
+        PatternPart part = new PatternPart(0, 0, 0, VALUE);
+        PatternExample example = new PatternExample(1, VALUE, false, false, OptionalLong.empty());
+        PatternColumn column = new PatternColumn(0, 1, 0, List.of(example), VALUE);
+        return List.of(part, example, column, new PatternResult(List.of(part), List.of(), Optional.of(column), ID),
+                new PatternRequest(VALUE).values(List.of(VALUE)).field(VALUE, VALUE), note,
+                new Recalled(List.of(note), 0, 0, ID), newNote, Change.remember(newNote),
                 new RecallRequest().text(VALUE), new Vector(VALUE, new float[] {1}), json, state, change,
                 defaults, entry, stats, renamed,
                 INSERT.get(0), Param.choice(VALUE), Param.link(VALUE, 1), new Query(VALUE, record, 0, VALUE),
@@ -255,7 +265,8 @@ final class SecurityTest {
     static void sdk03_sdk10_PublicMethods() throws Exception {
         TreeSet<String> got = new TreeSet<>();
         for (Class<?> type : List.of(Client.class, Client.Builder.class, LobsterException.class, Types.class,
-                Memory.class, NewNote.class, RecallRequest.class, Vector.class, Types.Param.class,
+                Memory.class, NewNote.class, RecallRequest.class, Vector.class,
+                Patterns.class, PatternRequest.class, Types.Param.class,
                 Types.Change.class, Types.ExpectedFile.class, RecordView.class)) {
             for (Method method : type.getDeclaredMethods()) {
                 if (Modifier.isPublic(method.getModifiers()) && !method.isSynthetic()) {
@@ -271,7 +282,7 @@ final class SecurityTest {
                 Change.rolesCanUse Change.toString Change.undo Change.update
                 Client.backup Client.builder Client.close Client.describe Client.downloadFile Client.dryRun
                 Client.edit Client.forget Client.health Client.history Client.info Client.query Client.ready
-                Client.recall Client.remember Client.toString
+                Client.recall Client.remember Client.toString Client.tryPattern
                 Client.uploadFile Client.write
                 ExpectedFile.hash ExpectedFile.noFile ExpectedFile.toString
                 LobsterException.code LobsterException.end LobsterException.operation LobsterException.position
@@ -279,6 +290,7 @@ final class SecurityTest {
                 LobsterException.start LobsterException.status
                 NewNote.about NewNote.also NewNote.links NewNote.pinned NewNote.replaces NewNote.source
                 NewNote.space NewNote.toString NewNote.until NewNote.vector
+                PatternRequest.field PatternRequest.toString PatternRequest.values
                 Param.choice Param.link Param.money Param.toString
                 RecallRequest.about RecallRequest.fromOthers RecallRequest.limit RecallRequest.maxBytes
                 RecallRequest.pinned RecallRequest.space RecallRequest.text RecallRequest.toString RecallRequest.topic
@@ -297,7 +309,8 @@ final class SecurityTest {
             }
         }
         equal("public types",
-                new TreeSet<>(List.of("Client", "LobsterException", "Memory", "RecordView", "Types")), types);
+                new TreeSet<>(List.of("Client", "LobsterException", "Memory", "Patterns", "RecordView", "Types")),
+                types);
     }
 
     @Test
@@ -385,7 +398,8 @@ final class SecurityTest {
                 scripts/check.sh src/example/java/EditExample.java src/example/java/FilesExample.java
                 src/example/java/QueryExample.java src/example/java/WriteExample.java
                 src/example/java/AddFieldsExample.java src/example/java/ReplaceFileExample.java
-                src/example/java/MemoryExample.java
+                src/example/java/MemoryExample.java src/example/java/PatternExample.java
+                src/main/java/Patterns.java src/test/java/PatternsTest.java
                 src/test/java/FileHashTest.java src/test/java/SchemaTest.java
                 src/main/java/Address.java src/main/java/Answers.java
                 src/main/java/Client.java src/main/java/Connections.java src/main/java/Edit.java
@@ -414,12 +428,12 @@ final class SecurityTest {
     static void guideQuotesTheExamples() throws Exception {
         StringBuilder examples = new StringBuilder();
         for (String name : List.of("QueryExample", "EditExample", "WriteExample", "FilesExample", "AddFieldsExample",
-                "ReplaceFileExample", "MemoryExample")) {
+                "ReplaceFileExample", "MemoryExample", "PatternExample")) {
             examples.append(Files.readString(Path.of("src/example/java", name + ".java")));
         }
         String[] blocks = (Files.readString(Path.of("docs/guide.md")) + Files.readString(Path.of("README.md")))
                 .split("```java\n");
-        equal("examples in the guide and the README", 8, blocks.length - 1);
+        equal("examples in the guide and the README", 9, blocks.length - 1);
         for (int i = 1; i < blocks.length; i++) {
             String block = blocks[i].substring(0, blocks[i].indexOf("```"));
             String body = block.indent(8).replaceAll("(?m)^ +$", "");
