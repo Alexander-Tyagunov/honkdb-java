@@ -16,12 +16,13 @@ final class Watch implements AutoCloseable {
     /** Why a call must end. */
     enum End { NONE, TIME, INTERRUPT }
 
-    private final Thread caller = Thread.currentThread();
+    private Thread caller = Thread.currentThread();
     private final long start = System.nanoTime();
     private final long limit;
     private final ScheduledFuture<?> task;
     private long phaseEnd = Long.MAX_VALUE;
     private Socket socket;
+    private Runnable atEnd = () -> { };
     private End end = End.NONE;
     /** The server can have a part of a request of this call. Only the thread of the call uses this. */
     boolean isSent;
@@ -33,7 +34,31 @@ final class Watch implements AutoCloseable {
      */
     Watch(ScheduledExecutorService timer, long limit) {
         this.limit = limit;
-        task = timer.scheduleWithFixedDelay(this::look, STEP, STEP, TimeUnit.MILLISECONDS);
+        task = timer.scheduleWithFixedDelay(this::tick, STEP, STEP, TimeUnit.MILLISECONDS);
+    }
+
+    private void tick() {
+        Runnable last;
+        synchronized (this) {
+            last = look() == End.NONE ? null : atEnd;
+        }
+        if (last != null) {
+            last.run();
+        }
+    }
+
+    /**
+     * Continues after the call has returned, for an answer that the program reads itself.
+     *
+     * @param last runs when the time is over or the thread is interrupted. It must close this watch
+     */
+    synchronized void stayUntil(Runnable last) {
+        atEnd = last;
+    }
+
+    /** Looks at another thread for an interruption: the one that reads the answer now. */
+    synchronized void follow(Thread reader) {
+        caller = reader;
     }
 
     private long used() {

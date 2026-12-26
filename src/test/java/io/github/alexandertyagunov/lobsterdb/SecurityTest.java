@@ -13,6 +13,9 @@ import static io.github.alexandertyagunov.lobsterdb.Tests.fails;
 import static io.github.alexandertyagunov.lobsterdb.Tests.isTrue;
 import static io.github.alexandertyagunov.lobsterdb.Tests.noMarks;
 
+import io.github.alexandertyagunov.lobsterdb.Loads.LoadDryRun;
+import io.github.alexandertyagunov.lobsterdb.Loads.LoadOptions;
+import io.github.alexandertyagunov.lobsterdb.Loads.LoadResult;
 import io.github.alexandertyagunov.lobsterdb.Memory.NewNote;
 import io.github.alexandertyagunov.lobsterdb.Memory.Note;
 import io.github.alexandertyagunov.lobsterdb.Memory.RecallRequest;
@@ -23,6 +26,12 @@ import io.github.alexandertyagunov.lobsterdb.Patterns.PatternExample;
 import io.github.alexandertyagunov.lobsterdb.Patterns.PatternPart;
 import io.github.alexandertyagunov.lobsterdb.Patterns.PatternRequest;
 import io.github.alexandertyagunov.lobsterdb.Patterns.PatternResult;
+import io.github.alexandertyagunov.lobsterdb.Schemas.Schema;
+import io.github.alexandertyagunov.lobsterdb.Schemas.SchemaCaller;
+import io.github.alexandertyagunov.lobsterdb.Schemas.SchemaCheck;
+import io.github.alexandertyagunov.lobsterdb.Schemas.SchemaCollection;
+import io.github.alexandertyagunov.lobsterdb.Schemas.SchemaComputed;
+import io.github.alexandertyagunov.lobsterdb.Schemas.SchemaField;
 import io.github.alexandertyagunov.lobsterdb.Tests.Test;
 import io.github.alexandertyagunov.lobsterdb.Types.Appointment;
 import io.github.alexandertyagunov.lobsterdb.Types.Backup;
@@ -224,7 +233,20 @@ final class SecurityTest {
         PatternPart part = new PatternPart(0, 0, 0, VALUE);
         PatternExample example = new PatternExample(1, VALUE, false, false, OptionalLong.empty());
         PatternColumn column = new PatternColumn(0, 1, 0, List.of(example), VALUE);
-        return List.of(part, example, column, new PatternResult(List.of(part), List.of(), Optional.of(column), ID),
+        SchemaCaller caller = new SchemaCaller(VALUE, VALUE, text, true);
+        SchemaField field = new SchemaField(VALUE, VALUE, List.of(VALUE), true, true, true, Optional.of(json), text,
+                text);
+        SchemaComputed computed = new SchemaComputed(VALUE, VALUE, VALUE);
+        SchemaCheck check = new SchemaCheck(VALUE, text);
+        SchemaCollection collection = new SchemaCollection(VALUE, VALUE, false, false, OptionalLong.empty(),
+                List.of(field), List.of(computed), List.of(check), List.of(List.of(VALUE)));
+        return List.of(caller, field, computed, check, collection,
+                new Schema(VALUE, VALUE, Optional.empty(), true, caller, List.of(collection), ID),
+                new Types.Ref(VALUE), INSERT.get(0).ref(VALUE),
+                new LoadOptions().reason(VALUE).create(Map.of("collection", VALUE)),
+                new LoadResult(1, 1, 1, 1, Optional.of(Map.of(VALUE, 1L)), Map.of("new", json), false, ID),
+                new LoadDryRun(1, 1, 1, Optional.of(List.of(VALUE)), Map.of("new", json), ID),
+                part, example, column, new PatternResult(List.of(part), List.of(), Optional.of(column), ID),
                 new PatternRequest(VALUE).values(List.of(VALUE)).field(VALUE, VALUE), note,
                 new Recalled(List.of(note), 0, 0, ID), newNote, Change.remember(newNote),
                 new RecallRequest().text(VALUE), new Vector(VALUE, new float[] {1}), json, state, change,
@@ -265,7 +287,8 @@ final class SecurityTest {
     static void sdk03_sdk10_PublicMethods() throws Exception {
         TreeSet<String> got = new TreeSet<>();
         for (Class<?> type : List.of(Client.class, Client.Builder.class, LobsterException.class, Types.class,
-                Memory.class, NewNote.class, RecallRequest.class, Vector.class,
+                Memory.class, NewNote.class, RecallRequest.class, Vector.class, Export.class, Loads.class,
+                LoadOptions.class, Schemas.class, Types.Ref.class,
                 Patterns.class, PatternRequest.class, Types.Param.class,
                 Types.Change.class, Types.ExpectedFile.class, RecordView.class)) {
             for (Method method : type.getDeclaredMethods()) {
@@ -278,12 +301,16 @@ final class SecurityTest {
                 Builder.build Builder.connectTimeout Builder.reuseConnections Builder.rootCertificates
                 Builder.timeout Builder.toString Builder.writeKeys
                 Change.addFields Change.delete Change.expecting Change.filling Change.forget Change.insert
-                Change.operation Change.remember Change.renameCollection Change.renameField Change.reuseNames
+                Change.operation Change.ref Change.remember Change.renameCollection Change.renameField Change.reuseNames
                 Change.rolesCanUse Change.toString Change.undo Change.update
                 Client.backup Client.builder Client.close Client.describe Client.downloadFile Client.dryRun
                 Client.edit Client.forget Client.health Client.history Client.info Client.query Client.ready
                 Client.recall Client.remember Client.toString Client.tryPattern
                 Client.uploadFile Client.write
+                Client.dryRunLoad Client.export Client.load Client.schema
+                Export.close Export.columns Export.next Export.requestId Export.toString Export.types
+                LoadOptions.create LoadOptions.reason LoadOptions.toString
+                Ref.equals Ref.hashCode Ref.label Ref.toString
                 ExpectedFile.hash ExpectedFile.noFile ExpectedFile.toString
                 LobsterException.code LobsterException.end LobsterException.operation LobsterException.position
                 LobsterException.requestId LobsterException.serverHint LobsterException.serverMessage
@@ -309,7 +336,8 @@ final class SecurityTest {
             }
         }
         equal("public types",
-                new TreeSet<>(List.of("Client", "LobsterException", "Memory", "Patterns", "RecordView", "Types")),
+                new TreeSet<>(List.of("Client", "Export", "Loads", "LobsterException", "Memory", "Patterns",
+                        "RecordView", "Schemas", "Types")),
                 types);
     }
 
@@ -400,6 +428,10 @@ final class SecurityTest {
                 src/example/java/AddFieldsExample.java src/example/java/ReplaceFileExample.java
                 src/example/java/MemoryExample.java src/example/java/PatternExample.java
                 src/main/java/Patterns.java src/test/java/PatternsTest.java
+                src/example/java/SchemaExample.java src/example/java/ExportExample.java
+                src/example/java/LoadExample.java src/main/java/Export.java src/main/java/Lines.java
+                src/main/java/Loads.java src/main/java/Schemas.java src/test/java/ExportTest.java
+                src/test/java/LoadTest.java src/test/java/SchemasTest.java
                 src/test/java/FileHashTest.java src/test/java/SchemaTest.java
                 src/main/java/Address.java src/main/java/Answers.java
                 src/main/java/Client.java src/main/java/Connections.java src/main/java/Edit.java
@@ -428,12 +460,13 @@ final class SecurityTest {
     static void guideQuotesTheExamples() throws Exception {
         StringBuilder examples = new StringBuilder();
         for (String name : List.of("QueryExample", "EditExample", "WriteExample", "FilesExample", "AddFieldsExample",
-                "ReplaceFileExample", "MemoryExample", "PatternExample")) {
+                "ReplaceFileExample", "MemoryExample", "PatternExample",
+                "SchemaExample", "ExportExample", "LoadExample")) {
             examples.append(Files.readString(Path.of("src/example/java", name + ".java")));
         }
         String[] blocks = (Files.readString(Path.of("docs/guide.md")) + Files.readString(Path.of("README.md")))
                 .split("```java\n");
-        equal("examples in the guide and the README", 9, blocks.length - 1);
+        equal("examples in the guide and the README", 12, blocks.length - 1);
         for (int i = 1; i < blocks.length; i++) {
             String block = blocks[i].substring(0, blocks[i].indexOf("```"));
             String body = block.indent(8).replaceAll("(?m)^ +$", "");

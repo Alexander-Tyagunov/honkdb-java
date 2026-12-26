@@ -28,7 +28,7 @@ final class ConnectionTest {
     private static final Class<LobsterException.Protocol> PROTOCOL = LobsterException.Protocol.class;
     private static final Class<LobsterException.UnknownOutcome> UNKNOWN = LobsterException.UnknownOutcome.class;
 
-    private static final Transport.Answer EMPTY = new Transport.Answer(null, new byte[0], false);
+    private static final Transport.Answer EMPTY = new Transport.Answer(null, new byte[0], false, null);
 
     private ConnectionTest() {}
 

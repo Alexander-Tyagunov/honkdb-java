@@ -8,6 +8,7 @@ import io.github.alexandertyagunov.lobsterdb.Types.FileInfo;
 import io.github.alexandertyagunov.lobsterdb.Types.Json;
 import io.github.alexandertyagunov.lobsterdb.Types.NewFile;
 import io.github.alexandertyagunov.lobsterdb.Types.Param;
+import io.github.alexandertyagunov.lobsterdb.Types.Ref;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -108,6 +109,8 @@ final class Values {
             quote(out, text(appointment));
         } else if (value instanceof Json json) {
             out.append(checked(json, depth));
+        } else if (value instanceof Ref ref) {
+            write(out, Map.of("ref", ref.label()), depth);
         } else if (value instanceof NewFile file) {
             writeFile(out, file);
         } else if (value instanceof Map<?, ?> map) {
@@ -145,6 +148,19 @@ final class Values {
             return text.equals("null") || text.equals("{}");
         }
         return value == null || value instanceof Map<?, ?> map && map.isEmpty();
+    }
+
+    /** The text of a value, or an empty one for another value. */
+    static String textOf(Object value) {
+        byte[] bytes = value instanceof Json json ? utf8(json.text()) : null;
+        if (bytes != null) {
+            try {
+                return JsonReader.read(bytes, JsonReader.MAX_REQUEST_DEPTH, JsonReader::string);
+            } catch (Wrong e) {
+                return "";
+            }
+        }
+        return value instanceof String text ? text : "";
     }
 
     /** True for a fill of new fields without a value, and for one with a null. */

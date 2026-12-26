@@ -35,6 +35,8 @@ When a connection breaks after a write was sent, the error is `UnknownOutcome`: 
 - [Add a field](docs/guide.md#add-a-field) to a collection that has records, with a dry run first.
 - [Memory](docs/guide.md#memory): short notes that agents and people save for each other.
 - [Try a pattern](docs/guide.md#try-a-pattern) on texts and on a field.
+- [Schema](docs/guide.md#schema): the collections, fields and rules as values for a program.
+- [Export](docs/guide.md#export) all rows of a query, and [load](docs/guide.md#load) many changes in one transaction.
 - [Replace only the file that you read](docs/guide.md#replace-only-the-file-that-you-read).
 - [Guide](docs/guide.md): queries, values, changes, writes, files, errors, connections and limits, with examples that a
   test runs.

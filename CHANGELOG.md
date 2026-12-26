@@ -38,6 +38,11 @@ The first version of the client, for LobsterDB 0.2.0 or later and version 1 of i
   one time, also with keys. LobsterDB 0.2.0 without this part and earlier versions cannot open the database after the
   memory is made.
 - `tryPattern`: the server explains a pattern and tries it on texts and on a field. It is a draft.
+- `schema`: the collections, fields and rules that the token can see.
+- `export`: all rows of a query, one after the other. An export that is not complete ends with an error. It is a draft.
+- `load` and `dryRunLoad`: many changes in one transaction. A `Ref` links to a record that is new in the same load, and
+  `create` makes a new collection. Labels and new collections are a draft.
+- `requestBytes` and `loadBytes` of `info`: the most bytes that the server takes.
 - `LobsterException.SavedAnswerUnavailable`: the write is saved, and the server cannot show its answer again.
 - `schemaKept` after an `undo`, `note` after erased data, and `renamed` in an entry of the history.
 - `uploadFile` with an `ExpectedFile` replaces only the file that the program read.

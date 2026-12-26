@@ -6,6 +6,7 @@ import static io.github.alexandertyagunov.lobsterdb.Tests.isTrue;
 
 import io.github.alexandertyagunov.lobsterdb.Cases.Got;
 import io.github.alexandertyagunov.lobsterdb.Cases.Num;
+import io.github.alexandertyagunov.lobsterdb.Loads.LoadOptions;
 import io.github.alexandertyagunov.lobsterdb.Memory.NewNote;
 import io.github.alexandertyagunov.lobsterdb.Memory.RecallRequest;
 import io.github.alexandertyagunov.lobsterdb.Memory.Vector;
@@ -223,12 +224,67 @@ final class ConformanceTest {
         return false;
     }
 
+    /** The lines of a load, or nothing when they are not one text with an object in each line. */
+    private static List<Map<String, Object>> loadLines(Map<String, Object> one) {
+        List<?> parts = Cases.list(one.get("parts"));
+        if (parts.size() != 1 || !(parts.get(0) instanceof String text)) {
+            return List.of();
+        }
+        try {
+            // The reader of the client refuses two equal names, and the one of the tests does not.
+            List<Map<String, Object>> lines = new ArrayList<>();
+            for (String line : text.lines().toList()) {
+                if (JsonReader.hasRepeatedNames(line.getBytes(StandardCharsets.UTF_8))) {
+                    return List.of();
+                }
+                lines.add(Cases.object(new Cases.Json(line).read()));
+            }
+            return lines;
+        } catch (AssertionError | ClassCastException e) {
+            return List.of();
+        }
+    }
+
+    /** Sends a load whose lines are objects that the client can make. */
+    private static Request loadRequest(Client client, Map<String, Object> one) {
+        List<Map<String, Object>> lines = loadLines(one);
+        if (lines.isEmpty() || one.get("headers") != null || lines.get(0).containsKey("op")
+                || !Set.of("dry_run", "reason", "create").containsAll(lines.get(0).keySet())
+                || !lines.subList(1, lines.size()).stream().allMatch(line -> line.get("op") instanceof String)) {
+            return null;
+        }
+        Map<String, Object> head = Cases.object(plain(lines.get(0)));
+        return () -> {
+            LoadOptions options = new LoadOptions().reason((String) head.getOrDefault("reason", ""));
+            if (head.containsKey("create")) {
+                options = options.create(Cases.object(head.get("create")));
+            }
+            List<Change> changes = changes(lines.subList(1, lines.size()));
+            if (Boolean.TRUE.equals(head.get("dry_run"))) {
+                client.dryRunLoad(changes, options);
+            } else {
+                client.load(changes, options);
+            }
+            return 0;
+        };
+    }
+
+    private static List<Change> changes(List<?> list) {
+        List<Change> changes = new ArrayList<>();
+        for (Object change : list) {
+            Map<String, Object> members = Cases.object(plain(change));
+            changes.add(Change.operation((String) members.remove("op"), members));
+        }
+        return changes;
+    }
+
     /** Tells if a write has an expected without a value. The client refuses it before the server can. */
     private static boolean hasEmptyExpected(Map<String, Object> one) {
-        if (!(one.get("json") instanceof Map<?, ?> body)) {
-            return false;
+        List<Object> changes = new ArrayList<>(loadLines(one));
+        if (one.get("json") instanceof Map<?, ?> body) {
+            changes.addAll(Cases.list(body.get("changes")));
         }
-        return Cases.list(body.get("changes")).stream().map(Cases::object).anyMatch(
+        return changes.stream().map(Cases::object).anyMatch(
                 change -> change.containsKey("expected") && Cases.object(change.get("expected")).isEmpty());
     }
 
@@ -287,6 +343,9 @@ final class ConformanceTest {
         if (call.endsWith(" /v1/file")) {
             return fileRequest(client, one, call, path.length < 2 ? "" : path[1]);
         }
+        if (call.equals("POST /v1/load")) {
+            return loadRequest(client, one);
+        }
         if (one.get("parts") != null || one.get("headers") != null) {
             return null;
         }
@@ -304,11 +363,7 @@ final class ConformanceTest {
             Query query = new Query((String) body.get("query"), params, most, "");
             return () -> client.query(query).rows().size();
         } else if (call.equals("POST /v1/write") && Set.of("changes", "dry_run").containsAll(names)) {
-            List<Change> changes = new ArrayList<>();
-            for (Object change : Cases.list(body.get("changes"))) {
-                Map<String, Object> members = Cases.object(change);
-                changes.add(Change.operation((String) members.remove("op"), members));
-            }
+            List<Change> changes = changes(Cases.list(body.get("changes")));
             boolean isDryRun = Boolean.TRUE.equals(body.get("dry_run"));
             return () -> isDryRun ? client.dryRun(changes).records().size()
                     : client.write(changes).insertedIds().size();
@@ -342,6 +397,20 @@ final class ConformanceTest {
                 }
                 client.tryPattern(part);
                 return 0;
+            };
+        } else if (call.equals("GET /v1/schema")) {
+            return () -> client.schema().collections().size();
+        } else if (call.equals("POST /v1/export") && Set.of("query", "params", "zone").containsAll(names)) {
+            Query query = new Query((String) body.get("query"), Cases.object(body.get("params")), 0,
+                    (String) body.getOrDefault("zone", ""));
+            return () -> {
+                try (Export export = client.export(query)) {
+                    int rows = 0;
+                    while (export.next().isPresent()) {
+                        rows++;
+                    }
+                    return rows;
+                }
             };
         } else if (call.equals("GET /v1/info")) {
             return () -> {
@@ -504,6 +573,10 @@ final class ConformanceTest {
         calls.put("info", Client::info);
         calls.put("recall", client -> client.recall(new RecallRequest()));
         calls.put("pattern", client -> client.tryPattern(new PatternRequest("a")));
+        calls.put("schema", Client::schema);
+        calls.put("export", client -> client.export("a").close());
+        calls.put("load", client -> client.load(changes));
+        calls.put("dry load", client -> client.dryRunLoad(changes, new LoadOptions()));
         calls.put("remember", client -> client.remember(new NewNote("a", "b")));
         calls.put("forget", client -> client.forget(1, 1));
         Set<String> repeated = new TreeSet<>();
@@ -525,7 +598,7 @@ final class ConformanceTest {
                 }
             }
         }
-        equal("repeated", Set.of("describe", "download", "health", "history", "info", "pattern", "query",
-                "recall"), repeated);
+        equal("repeated", Set.of("describe", "download", "export", "health", "history", "info", "pattern", "query",
+                "recall", "schema"), repeated);
     }
 }

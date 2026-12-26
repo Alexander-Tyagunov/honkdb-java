@@ -42,20 +42,24 @@ final class Answers {
     /** An answer of 17 MiB could have many more empty values, and each one needs much more memory than text. */
     private static final int MAX_VALUES = 4_000_000;
     private static final int MAX_FIELDS = 1_000_000;
-    private static final int MAX_ENTRIES = 10_000;
+    static final int MAX_ENTRIES = 10_000;
 
     /** The names that this client reads in an answer. */
     static final Set<String> NAMES = Set.of(
-            "about", "added_fields", "after", "also", "at", "before", "breaks", "by", "change", "changed", "changes",
-            "code", "collection", "column", "columns", "committed", "condition", "created", "cut", "defaults",
-            "defaults_complete", "dry_run", "elapsed_us", "empty", "end", "error", "examples", "field", "file",
-            "filled", "fits", "from_others", "hint", "id", "idempotency", "inserted_ids", "level", "links",
-            "links_changed", "memory", "message", "more", "name", "note", "notes", "older_versions", "outside",
-            "parts", "pinned", "plan", "position", "reason", "record", "records", "renamed", "reuse_risk", "role",
-            "roles_changed", "roles_not_changed", "rows", "rules", "rules_changed", "scanned", "schema",
+            "about", "access", "added_fields", "after", "also", "at", "auto", "before", "breaks", "by", "caller",
+            "can_remember", "change", "changed", "changes", "checks", "choices", "code", "collection", "collections",
+            "column", "columns", "committed", "computed", "condition", "count", "created", "cut", "database_role",
+            "days", "default", "default_expression", "defaults", "defaults_complete", "deleted", "dry_run",
+            "elapsed_us", "empty", "end", "error", "examples", "expression", "field", "fields", "file", "filled",
+            "fits", "from_others", "hint", "history", "id", "idempotency", "indexed", "inserted", "inserted_ids",
+            "is_filtered", "level", "limits", "links", "links_changed", "load_bytes", "memory", "message", "more",
+            "name", "note", "notes", "older_versions", "outside", "parts", "pinned", "plan", "position", "reason",
+            "record", "records", "refs", "refs_complete", "renamed", "request_bytes", "required", "reuse_risk",
+            "role", "roles_changed", "roles_not_changed", "rows", "rules", "rules_changed", "scanned", "schema",
             "schema_changes", "schema_kept", "second_links", "seconds", "sha256", "size", "source", "space", "start",
             "states", "stats", "stops_at", "target", "text", "to", "topic", "triggers", "truncated", "type", "types",
-            "undoes", "until", "updated", "use", "values", "version", "visible_to_roles", "writable_by_roles");
+            "undoes", "unique", "unique_together", "until", "updated", "use", "values", "version",
+            "visible_to_roles", "writable_by_roles", "zone");
 
     /** What the reader must know about the changes of a request. */
     record Asked(int changes, int notes, boolean addsFields, boolean renames) {
@@ -109,16 +113,41 @@ final class Answers {
         } else if (stats.rows() * width > MAX_VALUES) {
             throw Wrong.tooMany("values", MAX_VALUES);
         }
-        List<Function<JsonReader, Object>> readers = new ArrayList<>(width);
-        for (String type : read.types) {
-            // A query can return a parameter of the caller, and this can be a 0 with the type of a link.
-            readers.add(type.startsWith("link ") ? JsonReader::idOrZero : Values.reader(type));
-        }
+        List<Function<JsonReader, Object>> readers = readers(read.types);
         List<List<Object>> rows = needed(read.rows).array((int) stats.rows(), in -> row(in, readers));
         if (rows.size() != stats.rows()) {
             throw new Wrong();
         }
         return new Result(read.columns, read.types, rows, stats, requestId);
+    }
+
+    /** One reader for each column. */
+    static List<Function<JsonReader, Object>> readers(List<String> types) {
+        List<Function<JsonReader, Object>> readers = new ArrayList<>(types.size());
+        for (String type : types) {
+            // A query can return a parameter of the caller, and this can be a 0 with the type of a link.
+            readers.add(type.startsWith("link ") ? JsonReader::idOrZero : Values.reader(type));
+        }
+        return readers;
+    }
+
+    /** Reads the first line of an export: the columns and their types. */
+    static List<List<String>> head(byte[] line) {
+        var read = new Object() {
+            List<String> columns;
+            List<String> types;
+        };
+        object(line, in -> name -> {
+            switch (name) {
+                case "columns" -> read.columns = in.array("columns", MAX_COLUMNS, JsonReader::string);
+                case "types" -> read.types = in.array("columns", MAX_COLUMNS, JsonReader::string);
+                default -> in.skip();
+            }
+        });
+        if (needed(read.columns).size() != needed(read.types).size()) {
+            throw new Wrong();
+        }
+        return List.of(List.copyOf(read.columns), List.copyOf(read.types));
     }
 
     /** The JSON of each value in the only row, for a result that {@link #result} has read. */
@@ -134,7 +163,7 @@ final class Answers {
         return texts;
     }
 
-    private static List<Object> row(JsonReader in, List<Function<JsonReader, Object>> readers) {
+    static List<Object> row(JsonReader in, List<Function<JsonReader, Object>> readers) {
         List<Object> row = new ArrayList<>(readers.size());
         in.items(() -> {
             if (row.size() == readers.size()) {
@@ -290,6 +319,8 @@ final class Answers {
             List<String> changes = List.of();
             Duration life = Duration.ZERO;
             boolean hasMemory;
+            long requestBytes;
+            long loadBytes;
         };
         object(body, in -> outer -> {
             switch (outer) {
@@ -298,13 +329,21 @@ final class Answers {
                         read.changes = in.array("schema changes", MAX_ENTRIES, JsonReader::string);
                 case "idempotency" -> read.life = keyLife(in);
                 case "memory" -> read.hasMemory = in.bool();
+                case "limits" -> in.members(NAMES, name -> {
+                    switch (name) {
+                        case "request_bytes" -> read.requestBytes = in.count();
+                        case "load_bytes" -> read.loadBytes = in.count();
+                        default -> in.skip();
+                    }
+                });
                 default -> in.skip();
             }
         });
         if (read.changes.contains("")) {
             throw new Wrong();
         }
-        return new ServerInfo(read.version, read.changes, read.life, read.hasMemory, requestId);
+        return new ServerInfo(read.version, read.changes, read.life, read.hasMemory, read.requestBytes,
+                read.loadBytes, requestId);
     }
 
     private static SecondLink secondLink(JsonReader in) {

@@ -126,7 +126,8 @@ public abstract sealed class LobsterException extends RuntimeException {
     }
 
     /**
-     * The number of the change that is the reason, starting with 1. It is 0 when no single change is.
+     * The number of the change that is the reason, starting with 1. It is 0 when no single change is. For
+     * {@link Client#load}, it is the number of the line, so 2 is the first change.
      */
     public int position() {
         return text().position;
