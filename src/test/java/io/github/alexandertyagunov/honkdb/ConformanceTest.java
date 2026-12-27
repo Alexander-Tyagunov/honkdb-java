@@ -553,7 +553,7 @@ final class ConformanceTest {
                 isRead.put(method + " " + path, line.endsWith(" true"));
             }
         }
-        equal("calls with x-read", 16, isRead.size());
+        equal("calls with x-read", 19, isRead.size());
         Queue<String> sent = new ConcurrentLinkedQueue<>();
         String busy = "{\"error\":{\"code\":\"busy\",\"message\":\"a\"}}";
         FakeServer.Handler handler = (request, out) -> {

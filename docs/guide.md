@@ -560,7 +560,7 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN")
     // Warning: this adds an order. Try it with the demo shop.
     try {
         var saved = db.load(List.of(
-                Change.insert("orders", Map.of("customer", 1, "status", "new")).ref("first"),
+                Change.insert("orders", Map.of("customer", 1, "status", "open")).ref("first"),
                 Change.insert("items", Map.of("order", new Ref("first"), "product", 1, "quantity", 3))),
                 new LoadOptions().reason("import"));
         System.out.print(saved.inserted() + " " + saved.refs().isPresent() + "\n");

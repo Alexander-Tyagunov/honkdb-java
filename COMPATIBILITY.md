@@ -2,11 +2,11 @@
 
 | | Version |
 | --- | --- |
-| HonkDB in the tests | 0.2.0, not released, commit `ee6c5cc0e9d56a5d81ddc4c42de4628958a6f6ae848610cf1bf7281753acd209` |
-| [Cases of HonkDB for each client](conformance/cases/README.md) | 1.12, from the same commit |
+| HonkDB in the tests | 0.2.0, not released, commit `b0c29fa6c58fc97d7e1694cb4d31db240a5a5c0a3e8b3eeaa7f5e5a4679e13a0` |
+| [Cases of HonkDB for each client](conformance/cases/README.md) | 1.20, from the same commit |
 | Version of the API | 1 |
-| Java | 17.0.21, 21.0.13, 25.0.5, 27.0.1 |
-| System | macOS on Apple silicon |
+| Java | 21.0.13. Before the rename to HonkDB, also 17.0.21, 25.0.5 and 27.0.1 |
+| System | Linux on x86-64, without the tests that need IPv6. Before the rename to HonkDB, macOS on Apple silicon |
 
 Use HonkDB 0.2.0 or later. It sends back the header `Honk-Request-Check`, and the client refuses each answer
 without it. Some builds with the number 0.1.0 do this too, but they do not read each `float` exactly.
@@ -33,7 +33,7 @@ this part opens the database. This is so with each client.
 
 ## Not tested
 
-- Linux and Windows.
+- Windows.
 - An installation with Maven or Gradle, because there is no release.
 - A database or an answer over the internet. The tests use servers on the same computer.
 - The list of known vulnerabilities. No tool compared it with this code yet.

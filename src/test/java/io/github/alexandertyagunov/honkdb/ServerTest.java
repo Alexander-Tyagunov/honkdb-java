@@ -514,7 +514,7 @@ final class ServerTest {
                 "application/x-ndjson", "", "{\"columns\":[\"id\",\"name\"],\"types\":[\"int\",\"string\"]}\n"
                         + "[\"1\",\"Ann\"]\n{\"end\":true,\"rows\":1}\n"));
         answers.put("POST /v1/load " + sorted("{\"reason\":\"import\"}\n{\"op\":\"insert\",\"collection\":\"orders\","
-                        + "\"record\":{\"customer\":1,\"status\":\"new\"},\"ref\":\"first\"}\n{\"op\":\"insert\","
+                        + "\"record\":{\"customer\":1,\"status\":\"open\"},\"ref\":\"first\"}\n{\"op\":\"insert\","
                         + "\"collection\":\"items\",\"record\":{\"order\":{\"ref\":\"first\"},\"product\":1,"
                         + "\"quantity\":3}}\n"),
                 json("{\"committed\":true,\"inserted\":2,\"updated\":0,\"deleted\":0,\"refs\":{\"first\":\"9\"}}"));
