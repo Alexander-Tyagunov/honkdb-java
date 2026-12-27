@@ -1,8 +1,8 @@
-import io.github.alexandertyagunov.lobsterdb.Client;
-import io.github.alexandertyagunov.lobsterdb.Types.Change;
-import io.github.alexandertyagunov.lobsterdb.Types.FilePlace;
-import io.github.alexandertyagunov.lobsterdb.Types.NewFile;
-import io.github.alexandertyagunov.lobsterdb.Types.StoredFile;
+import io.github.alexandertyagunov.honkdb.Client;
+import io.github.alexandertyagunov.honkdb.Types.Change;
+import io.github.alexandertyagunov.honkdb.Types.FilePlace;
+import io.github.alexandertyagunov.honkdb.Types.NewFile;
+import io.github.alexandertyagunov.honkdb.Types.StoredFile;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -15,7 +15,7 @@ final class FilesExample {
     private FilesExample() {}
 
     public static void main(String[] args) throws IOException {
-        try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+        try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
             // This makes the collection documents, so it works one time with a database.
             var fields = List.of(Map.of("name", "title", "type", "string"), Map.of("name", "scan", "type", "file"));
             Change documents = Change.operation("create_collection",

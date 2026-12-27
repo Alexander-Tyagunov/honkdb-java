@@ -1,6 +1,6 @@
-import io.github.alexandertyagunov.lobsterdb.Client;
-import io.github.alexandertyagunov.lobsterdb.LobsterException;
-import io.github.alexandertyagunov.lobsterdb.Types.Change;
+import io.github.alexandertyagunov.honkdb.Client;
+import io.github.alexandertyagunov.honkdb.HonkException;
+import io.github.alexandertyagunov.honkdb.Types.Change;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
@@ -9,7 +9,7 @@ final class WriteExample {
     private WriteExample() {}
 
     public static void main(String[] args) {
-        try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+        try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
             // Warning: this changes product 1 and deletes item 1. Try it with the demo shop.
             BigDecimal price = new BigDecimal("24.50");
             List<Change> changes = List.of(
@@ -18,7 +18,7 @@ final class WriteExample {
                     Change.delete("items", 1));
             System.out.println(db.dryRun(changes).records().size());
             System.out.println(db.write(changes, "new prices").insertedIds().size());
-        } catch (LobsterException.UnknownOutcome e) {
+        } catch (HonkException.UnknownOutcome e) {
             System.err.println("The changes can be saved or not. Look before you send them again.");
             System.exit(1);
         }
