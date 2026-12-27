@@ -1,6 +1,6 @@
-# LobsterDB for Java
+# HonkDB for Java
 
-A client for a [LobsterDB](https://github.com/Alexander-Tyagunov/LobsterDB) server.
+A client for a [HonkDB](https://github.com/Alexander-Tyagunov/HonkDB) server.
 It uses only the Java library, and needs Java 17 or later.
 
 There is no release yet, and the names can change until then.
@@ -11,10 +11,10 @@ There is no release yet, and the names can change until then.
 one of these fields in the meantime, `edit` reads again and calls the function again. So no change is lost.
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     // Warning: this changes item 2. Try it with the demo shop.
     db.edit("items", 2, List.of("quantity"), item -> Map.of("quantity", item.getLong("quantity") + 1));
-} catch (LobsterException.UnknownOutcome e) {
+} catch (HonkException.UnknownOutcome e) {
     System.err.println("The change can be saved or not. Look before you make it again.");
     System.exit(1);
 }
@@ -27,7 +27,7 @@ the database. The [guide](docs/guide.md#change-a-record) has the details, and th
 
 When a connection breaks after a write was sent, the error is `UnknownOutcome`: the changes can be saved or not. With
 `writeKeys(true)` of `Client.builder`, the client can send the write again, and the server saves it only one time.
-**LobsterDB 0.1.0 cannot open the database after the first such write.** Read the
+**HonkDB 0.1.0 cannot open the database after the first such write.** Read the
 [details](docs/guide.md#repeat-a-write-safely) before you use it.
 
 ## More
@@ -47,5 +47,5 @@ When a connection breaks after a write was sent, the error is `UnknownOutcome`: 
 This runs all checks and downloads nothing:
 
 ```bash
-scripts/check.sh "$JAVA_HOME" /path/to/lobster
+scripts/check.sh "$JAVA_HOME" /path/to/honk
 ```

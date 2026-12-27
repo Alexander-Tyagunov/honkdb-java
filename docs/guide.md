@@ -1,10 +1,10 @@
 # Guide for the Java client
 
-The client talks to `lobster serve`. It uses only the Java library.
+The client talks to `honk serve`. It uses only the Java library.
 
 **There is no release yet.** The names can change until then. The client needs a server that has version 1 of the
-[API](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/api/README.md).
-Use LobsterDB 0.2.0 or later. The versions in the tests are in [COMPATIBILITY.md](../COMPATIBILITY.md).
+[API](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/api/README.md).
+Use HonkDB 0.2.0 or later. The versions in the tests are in [COMPATIBILITY.md](../COMPATIBILITY.md).
 
 ## Java version
 
@@ -19,18 +19,18 @@ java -version
 ## Query
 
 Make a token with the role `read`, see
-[Tokens](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#tokens). Your program needs it in the
-variable `LOBSTER_TOKEN`, from your store for secrets. The client does not read the variable by itself.
+[Tokens](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/server.md#tokens). Your program needs it in the
+variable `HONK_TOKEN`, from your store for secrets. The client does not read the variable by itself.
 
-The examples work with the demo shop. `lobster demo shop.lobster` makes it, and the
-[page about the server](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#start) tells how to start
+The examples work with the demo shop. `honk demo shop.honk` makes it, and the
+[page about the server](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/server.md#start) tells how to start
 a server with it.
 
 The examples on this page are the inside of a method. The package of the client is
-`io.github.alexandertyagunov.lobsterdb`. The types for data, such as `Result`, are in its class `Types`.
+`io.github.alexandertyagunov.honkdb`. The types for data, such as `Result`, are in its class `Types`.
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     Result result = db.query("products | where price > $least | sort -price | select name, price",
             Map.of("least", new BigDecimal("5.00")));
     for (List<Object> row : result.rows()) {
@@ -51,7 +51,7 @@ the client, also after an error. An answer has all of its data in memory, so the
 
 ## Values
 
-| LobsterDB | In a result or a record | As a parameter |
+| HonkDB | In a result or a record | As a parameter |
 | --- | --- | --- |
 | `string`, `choice` | `String` | `String`, or `Param.choice("new")` |
 | `bool` | `Boolean` | `Boolean` |
@@ -89,7 +89,7 @@ out.
 
 With each server, a string keeps all its digits. The client reads and sends each number that the server permits. For one
 with an exponent outside -400 to 400, or with more than 1,010 characters, a read fails with
-`LobsterException.Protocol`, and a write with `LobsterException.Request` before it is sent.
+`HonkException.Protocol`, and a write with `HonkException.Request` before it is sent.
 
 ## Change a record
 
@@ -99,10 +99,10 @@ is lost. `edit` prevents this. It needs a token with the role `write`.
 **Warning: this example changes item 2.** Try it with the demo shop.
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     // Warning: this changes item 2. Try it with the demo shop.
     db.edit("items", 2, List.of("quantity"), item -> Map.of("quantity", item.getLong("quantity") + 1));
-} catch (LobsterException.UnknownOutcome e) {
+} catch (HonkException.UnknownOutcome e) {
     System.err.println("The change can be saved or not. Look before you make it again.");
     System.exit(1);
 }
@@ -145,7 +145,7 @@ The list cannot have:
 Names keep upper and lower case, so `total` and `Total` are two fields. The name of a collection cannot be `select` or
 `from`.
 
-Use `edit` with a `float` field only on LobsterDB 0.2.0 or later. LobsterDB 0.1.0 does not read each `float` exactly.
+Use `edit` with a `float` field only on HonkDB 0.2.0 or later. HonkDB 0.1.0 does not read each `float` exactly.
 Then `edit` can save nothing and throw `RecordChanged` or `Request`, also when nobody changed the record.
 
 ### Expect old values yourself
@@ -173,7 +173,7 @@ All changes of one call are saved, or none. This needs a token with the role `wr
 **Warning: this example changes product 1 and deletes item 1.** Try it with the demo shop.
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     // Warning: this changes product 1 and deletes item 1. Try it with the demo shop.
     BigDecimal price = new BigDecimal("24.50");
     List<Change> changes = List.of(
@@ -182,7 +182,7 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
             Change.delete("items", 1));
     System.out.println(db.dryRun(changes).records().size());
     System.out.println(db.write(changes, "new prices").insertedIds().size());
-} catch (LobsterException.UnknownOutcome e) {
+} catch (HonkException.UnknownOutcome e) {
     System.err.println("The changes can be saved or not. Look before you send them again.");
     System.exit(1);
 }
@@ -190,7 +190,7 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
 
 `dryRun` checks the changes, saves nothing and shows each record before and after. For a new record, `id()` in this
 answer can be empty, because the server does not tell each token the next id. The text `new prices` is in the
-[history](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#history-and-undo), so that others see why.
+[history](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/server.md#history-and-undo), so that others see why.
 
 `insertedIds()` has the id of each new record, in the order of the changes. An entry is empty when the server does not
 tell the id. The server does this only when it repeats an earlier answer, see
@@ -200,9 +200,9 @@ tell the id. The server does this only when it repeats an earlier answer, see
 the records have their earlier values, and the schema stays as it is.
 
 `Change.operation` sends each other operation of the server, such as `create_collection`.
-[Fields and rules](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/fields.md#make-a-collection)
+[Fields and rules](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/fields.md#make-a-collection)
 shows the operations that change the schema, and
-[Writes](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/server.md#writes) the others.
+[Writes](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/server.md#writes) the others.
 
 After the operations `purge` and `remove_history`, `note()` has a text with the next steps. Show it to the person who
 erases the data, because old copies and backups still have the data.
@@ -247,7 +247,7 @@ Client.builder(address, token).writeKeys(true).build()
 Each write then has a random key. The server saves the key together with the changes. When the same write comes again
 with this key, the server saves nothing and repeats its first answer.
 
-**Warning: LobsterDB 0.1.0 cannot open the database after the first write with a key.** Make a backup before you turn
+**Warning: HonkDB 0.1.0 cannot open the database after the first write with a key.** Make a backup before you turn
 the option on, if you could need the earlier version again.
 
 Turn keys on only if the server's clock is kept right automatically. If the server's clock jumps forward, a repeated
@@ -263,7 +263,7 @@ write can be saved twice.
 - The client looks at the two clocks again before it repeats a write. It does not repeat it when the time limit of the
   call is over on one of them, when more than half of the time that the server keeps a key is over, or when the clock of
   the computer went back. Then the error is `UnknownOutcome`.
-- All servers behind the address must be one LobsterDB with one database. Do not use the option with several copies of a
+- All servers behind the address must be one HonkDB with one database. Do not use the option with several copies of a
   database, because a copy does not know the keys of the others. A database from a backup does not have the later keys
   either, so stop the programs that write before you restore one.
 
@@ -293,7 +293,7 @@ token with a role of the database cannot do it.
 the demo shop.
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     // Warning: this adds a field to products, so it works one time with a database. Try it with the demo shop.
     Change country = Change.addFields("products", List.of(Map.of("name", "country", "type", "string")))
             .filling(Map.of("country", "DE"));
@@ -303,7 +303,7 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
         System.out.println(field.field() + " " + field.filled() + " " + field.visibleToRoles().names());
     }
     db.write(List.of(country));
-} catch (LobsterException.RolesCanUse e) {
+} catch (HonkException.RolesCanUse e) {
     System.err.println("Roles of the database would see or write the new field. Ask who decides about them.");
     System.exit(1);
 }
@@ -317,7 +317,7 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
    client never adds this itself, also not after a dry run or after the error.
 
 A field has the members of a field in `create_collection`, such as `required`, `unique` and `default`, see
-[Fields and rules](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/fields.md#make-a-collection).
+[Fields and rules](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/fields.md#make-a-collection).
 
 `filling` gives one value to all records that are there. Without it, they have no value in the new field, so a
 `required` field needs `filling` when the collection has records. The client refuses a `filling` without a value or with
@@ -364,7 +364,7 @@ Change.renameField("customers", "phone", "mobile")
 Change.renameCollection("customers", "clients")
 ```
 
-**Make a backup first.** After the first rename in a database, earlier versions of LobsterDB cannot open it.
+**Make a backup first.** After the first rename in a database, earlier versions of HonkDB cannot open it.
 
 **Each program, query, import and chart with the old name fails afterwards** with the code `unknown_name`. So call
 `dryRun` first and show the result to the person who decides:
@@ -384,7 +384,7 @@ of the database can decide to use the old one again: `reuseNames` of a change do
 program that still uses the name then reads and writes the other data. The client never adds this itself.
 
 The rules are in
-[Fields and rules](https://github.com/Alexander-Tyagunov/LobsterDB/blob/main/docs/fields.md#rename-a-field-or-a-collection).
+[Fields and rules](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/fields.md#rename-a-field-or-a-collection).
 
 ## Memory
 
@@ -392,9 +392,9 @@ Agents and people can save short notes for each other in the database. `remember
 and `forget` deletes one. `info` tells with `hasMemory()` if the server has this part.
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     // Warning: this saves a note. The first one in a database needs a token with the role admin, and earlier
-    // versions of LobsterDB cannot open the database afterwards.
+    // versions of HonkDB cannot open the database afterwards.
     db.remember(new NewNote("refund rule", "A customer can send a product back for 14 days.")
             .about("products"));
     var found = db.recall(new RecallRequest().text("How long can I send a product back?"));
@@ -402,7 +402,7 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
     for (Note note : found.notes()) {
         System.out.print(note.by() + ", role " + note.role() + ": " + note.text() + "\n");
     }
-} catch (LobsterException.UnknownOutcome e) {
+} catch (HonkException.UnknownOutcome e) {
     System.err.println("The note can be saved or not. Read the topic with recall before you decide again.");
     System.exit(1);
 }
@@ -414,7 +414,7 @@ claims of the writer. Each client with a right to write can save a wrong note, a
 or more.
 
 Only a token with the role `admin` makes the memory, with the operation `create_memory` or with its first note. Before
-that, others get `Auth` with the code `not_allowed`. **Make a backup first.** Earlier versions of LobsterDB cannot open
+that, others get `Auth` with the code `not_allowed`. **Make a backup first.** Earlier versions of HonkDB cannot open
 the database afterwards.
 
 ### Save a note
@@ -462,7 +462,7 @@ The text that `describe` returns can also have notes. They are data too.
 ### Delete a note
 
 `forget` needs the id and the version of the note, so it cannot delete a newer text. **The history and the backups
-still have the text.** Only the owner of the database removes it from the history, with `lobster purge`, which does not
+still have the text.** Only the owner of the database removes it from the history, with `honk purge`, which does not
 change backups.
 
 ## Try a pattern
@@ -471,7 +471,7 @@ change backups.
 changes nothing. This part of the API is a draft, so the names can change.
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     var got = db.tryPattern(new PatternRequest("[A-Z][A-Za-z ]*")
             .values(List.of("Lamp", "lamp")).field("products", "name"));
     for (PatternFit text : got.values()) {
@@ -496,7 +496,7 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
 `schema` returns the collections, fields and rules as values for a program. `describe` returns them as a text.
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     for (SchemaCollection collection : db.schema().collections()) {
         if (collection.name().equals("customers")) {
             for (SchemaField field : collection.fields()) {
@@ -520,7 +520,7 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
 memory. This part of the API is a draft, so the names can change.
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     // Only its owner can read this file.
     Path part = Files.createTempFile(Path.of("").toAbsolutePath(), "customers-", ".part");
     try (Export export = db.export("customers | select id, name");
@@ -546,7 +546,7 @@ row and an error of the server are an error of `next()`.
 - One thread at a time can use an export.
 - An export takes at most 11 minutes, with the work of your program between two rows. `timeout` does not change this. The
   server ends an export when the program takes no row for 30 s.
-- A token can have one export at a time. A second one waits 10 s, and then the error is `LobsterException.Busy`.
+- A token can have one export at a time. A second one waits 10 s, and then the error is `HonkException.Busy`.
 - The client refuses `maxRows` in the query. Use `take` in its text.
 - The client repeats an export only before the first line of the answer. Later rows can be from another moment.
 
@@ -556,7 +556,7 @@ row and an error of the server are an error of `next()`.
 role `write`. Labels and new collections in a load are a draft.
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     // Warning: this adds an order. Try it with the demo shop.
     try {
         var saved = db.load(List.of(
@@ -564,7 +564,7 @@ try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKE
                 Change.insert("items", Map.of("order", new Ref("first"), "product", 1, "quantity", 3))),
                 new LoadOptions().reason("import"));
         System.out.print(saved.inserted() + " " + saved.refs().isPresent() + "\n");
-    } catch (LobsterException.UnknownOutcome e) {
+    } catch (HonkException.UnknownOutcome e) {
         System.err.println("The load can be saved or not. Look before you send it again.");
     }
 }
@@ -590,7 +590,7 @@ token with the role `write`. It saves a record with a file, reads the file again
 not exist.
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     // This makes the collection documents, so it works one time with a database.
     var fields = List.of(Map.of("name", "title", "type", "string"), Map.of("name", "scan", "type", "file"));
     Change documents = Change.operation("create_collection",
@@ -616,13 +616,13 @@ Without a comparison, `uploadFile` replaces each file that is there. With `Expec
 with this hash. This example needs the record of the example before it:
 
 ```java
-try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
     FilePlace place = new FilePlace("documents", 1, "scan");
     var read = db.downloadFile(place);
     String paid = new String(read.content(), StandardCharsets.UTF_8) + "paid\n";
     NewFile file = new NewFile("march.txt", "", paid.getBytes(StandardCharsets.UTF_8));
     db.uploadFile(place, file, ExpectedFile.hash(read.sha256().orElseThrow()));
-} catch (LobsterException.RecordChanged e) {
+} catch (HonkException.RecordChanged e) {
     System.err.println("Another client changed the file. Read it again.");
     System.exit(1);
 }
@@ -650,7 +650,7 @@ Change.update("documents", 1, Collections.singletonMap("scan", null)).expecting(
 
 ## Errors
 
-Each error is a `LobsterException`, which no method must declare. Its class tells what a program can do:
+Each error is a `HonkException`, which no method must declare. Its class tells what a program can do:
 
 | Class | Meaning |
 | --- | --- |
@@ -707,9 +707,9 @@ reads them by reflection shows the values too.
 - Many threads can share one `Client`. Make one for the life of the program, and close it at the end.
 - An interruption of a thread stops its call, and the thread stays interrupted.
 
-Each request has a new random value in the header `Lobster-Request-Check`, and the server sends it back. The client
+Each request has a new random value in the header `Honk-Request-Check`, and the server sends it back. The client
 refuses an answer without this value, because it can belong to another request. It repeats a read one time on a new
-connection. LobsterDB 0.2.0 and later versions send the value. The client does not work with a server that does not. The
+connection. HonkDB 0.2.0 and later versions send the value. The client does not work with a server that does not. The
 value does not show who the server is. The certificate of `https` does that.
 
 The client uses a connection again. With `reuseConnections(false)` of `Client.builder`, each request gets a new
@@ -744,10 +744,10 @@ connection. This is slower.
 | Lists and objects inside of each other, in an answer | 131 levels |
 
 The server can send an answer that is over a limit of the client. The client then returns no part of it, and the error
-is `LobsterException.Protocol` with the code `answer_too_large`. Ask for fewer rows, fields or entries. After a write,
-the error is `LobsterException.UnknownOutcome` with the same code, and the changes can be saved.
+is `HonkException.Protocol` with the code `answer_too_large`. Ask for fewer rows, fields or entries. After a write,
+the error is `HonkException.UnknownOutcome` with the same code, and the changes can be saved.
 
-When a write needs more than 128 MiB or 30 s, the server saves nothing. The error is `LobsterException.Request` with
+When a write needs more than 128 MiB or 30 s, the server saves nothing. The error is `HonkException.Request` with
 the code `write_too_large`. Send fewer changes in one call. A record counts each time that a change reads or writes it,
 also for `expected`, a trigger, a role and the history.
 
@@ -763,10 +763,10 @@ when the server told that the earlier one saved nothing.
 ## Tests
 
 ```bash
-scripts/check.sh "$JAVA_HOME" /path/to/lobster
+scripts/check.sh "$JAVA_HOME" /path/to/honk
 ```
 
-The first argument is the folder of a JDK, and the second is the program `lobster`. The script downloads nothing. It
+The first argument is the folder of a JDK, and the second is the program `honk`. The script downloads nothing. It
 compiles the client, runs all tests, and fails when a test did not run.
 
 The examples come from [src/example/java](../src/example/java). A test runs them against a server with the demo

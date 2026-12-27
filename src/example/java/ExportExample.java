@@ -1,5 +1,5 @@
-import io.github.alexandertyagunov.lobsterdb.Client;
-import io.github.alexandertyagunov.lobsterdb.Export;
+import io.github.alexandertyagunov.honkdb.Client;
+import io.github.alexandertyagunov.honkdb.Export;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -10,7 +10,7 @@ final class ExportExample {
     private ExportExample() {}
 
     public static void main(String[] args) throws IOException {
-        try (Client db = new Client("http://127.0.0.1:7600", System.getenv("LOBSTER_TOKEN"))) {
+        try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
             // Only its owner can read this file.
             Path part = Files.createTempFile(Path.of("").toAbsolutePath(), "customers-", ".part");
             try (Export export = db.export("customers | select id, name");

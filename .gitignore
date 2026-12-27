@@ -1,5 +1,5 @@
 /build/
 *.class
 *.jar
-*.lobster
+*.honk
 .DS_Store
