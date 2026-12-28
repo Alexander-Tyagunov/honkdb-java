@@ -49,14 +49,14 @@ final class Transport implements AutoCloseable {
      * write can be saved.
      */
     static final Set<String> KNOWN_CODES = Set.of(
-            "already_used", "backup_running", "broken_link", "busy", "check_failed", "cursor_expired",
-            "disk_full", "forbidden", "id_exists", "invalid_input", "invalid_query", "invalid_request",
-            "invalid_value", "key_reused", "method_not_allowed", "name_retired", "no_backup_dir", "no_views",
-            "not_allowed", "not_found", "not_unique", "note_exists", "owner_only", "query_timeout",
-            "query_too_large", "rate_limited", "record_changed", "record_not_found", "request_timeout",
-            "request_too_large", "required", "result_too_large", "role_in_use", "roles_can_use", "same_name",
-            "too_many_renames", "unauthorized", "unknown_name", "write_too_large", "wrong_host",
-            "wrong_signature");
+            "already_used", "backup_running", "broken_link", "busy", "check_failed", "content_exists",
+            "cursor_expired", "disk_full", "forbidden", "id_exists", "invalid_input", "invalid_query",
+            "invalid_request", "invalid_value", "key_reused", "method_not_allowed", "name_retired",
+            "no_backup_dir", "no_content", "no_views", "not_allowed", "not_found", "not_unique",
+            "note_exists", "owner_only", "query_timeout", "query_too_large", "rate_limited", "record_changed",
+            "record_not_found", "request_timeout", "request_too_large", "required", "result_too_large",
+            "role_in_use", "roles_can_use", "same_name", "too_many_renames", "unauthorized", "unknown_name",
+            "write_too_large", "wrong_host", "wrong_signature");
     /** It is not in the list, because the write is saved. It counts only for a write with a key. */
     static final String SAVED_CODE = "saved_answer_unavailable";
 

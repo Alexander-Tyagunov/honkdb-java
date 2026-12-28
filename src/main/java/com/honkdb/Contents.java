@@ -20,9 +20,10 @@ final class Contents {
     /** The operations with a result in "content". */
     static final Set<String> OPERATIONS = Set.of("set_type", "delete_type", "add_document", "move_document",
             "delete_document", "restore_document", "add_blocks", "set_block", "move_block", "delete_block", "publish",
-            "go_back", "erase_version");
+            "go_back", "erase_version", "set_settings", "delete_settings");
     /** Their "expected" is a version or a hash, and null has a meaning. */
-    static final Set<String> EXPECT_NO_RECORD = Set.of("publish", "go_back", "set_type");
+    static final Set<String> EXPECT_NO_RECORD = Set.of("publish", "go_back", "set_type", "delete_type",
+            "set_settings", "delete_settings");
     /** Java needs very long for a number with many more digits. */
     private static final int MAX_DIGITS = 1000;
 
