@@ -1,6 +1,6 @@
-import io.github.alexandertyagunov.honkdb.Client;
-import io.github.alexandertyagunov.honkdb.Patterns.PatternFit;
-import io.github.alexandertyagunov.honkdb.Patterns.PatternRequest;
+import com.honkdb.Client;
+import com.honkdb.Patterns.PatternFit;
+import com.honkdb.Patterns.PatternRequest;
 import java.util.List;
 
 final class PatternExample {

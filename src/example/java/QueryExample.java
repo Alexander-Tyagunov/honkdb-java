@@ -1,5 +1,5 @@
-import io.github.alexandertyagunov.honkdb.Client;
-import io.github.alexandertyagunov.honkdb.Types.Result;
+import com.honkdb.Client;
+import com.honkdb.Types.Result;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;

@@ -1,6 +1,6 @@
-import io.github.alexandertyagunov.honkdb.Client;
-import io.github.alexandertyagunov.honkdb.Memory.NewNote;
-import io.github.alexandertyagunov.honkdb.Memory.RecallRequest;
+import com.honkdb.Client;
+import com.honkdb.Memory.NewNote;
+import com.honkdb.Memory.RecallRequest;
 
 final class MemoryRecordExample {
     private MemoryRecordExample() {}

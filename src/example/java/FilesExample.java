@@ -1,8 +1,8 @@
-import io.github.alexandertyagunov.honkdb.Client;
-import io.github.alexandertyagunov.honkdb.Types.Change;
-import io.github.alexandertyagunov.honkdb.Types.FilePlace;
-import io.github.alexandertyagunov.honkdb.Types.NewFile;
-import io.github.alexandertyagunov.honkdb.Types.StoredFile;
+import com.honkdb.Client;
+import com.honkdb.Types.Change;
+import com.honkdb.Types.FilePlace;
+import com.honkdb.Types.NewFile;
+import com.honkdb.Types.StoredFile;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

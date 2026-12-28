@@ -1,5 +1,5 @@
-import io.github.alexandertyagunov.honkdb.Client;
-import io.github.alexandertyagunov.honkdb.Export;
+import com.honkdb.Client;
+import com.honkdb.Export;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Files;

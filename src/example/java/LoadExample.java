@@ -1,8 +1,8 @@
-import io.github.alexandertyagunov.honkdb.Client;
-import io.github.alexandertyagunov.honkdb.Loads.LoadOptions;
-import io.github.alexandertyagunov.honkdb.HonkException;
-import io.github.alexandertyagunov.honkdb.Types.Change;
-import io.github.alexandertyagunov.honkdb.Types.Ref;
+import com.honkdb.Client;
+import com.honkdb.Loads.LoadOptions;
+import com.honkdb.HonkException;
+import com.honkdb.Types.Change;
+import com.honkdb.Types.Ref;
 import java.util.List;
 import java.util.Map;
 
