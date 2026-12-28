@@ -25,8 +25,24 @@ module of its own.
 
 ## Install
 
-[honkdb.com/sdk/java](https://honkdb.com/sdk/java) has the command for a release. The source code needs only a
-JDK. Get it, and run the other two commands in its folder. They make `honkdb.jar` beside it:
+With Maven, add this to the `dependencies` in `pom.xml`:
+
+```xml
+<dependency>
+  <groupId>com.honkdb</groupId>
+  <artifactId>honkdb</artifactId>
+  <version>0.1.0</version>
+</dependency>
+```
+
+With Gradle, add this to the `dependencies` in `build.gradle.kts`:
+
+```kotlin
+implementation("com.honkdb:honkdb:0.1.0")
+```
+
+The package is on [Maven Central](https://central.sonatype.com/artifact/com.honkdb/honkdb). To use the source code
+instead, you need only a JDK. Get it, and run the other two commands in its folder. They make `honkdb.jar` beside it:
 
 ```bash
 git clone https://github.com/Alexander-Tyagunov/honkdb-java.git
