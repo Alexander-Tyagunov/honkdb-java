@@ -422,7 +422,8 @@ final class SecurityTest {
             for (Path file : all.filter(Files::isRegularFile)
                     .filter(f -> !f.startsWith(".git") && !f.startsWith("conformance")).toList()) {
                 files.add(file.toString().replace("io/github/alexandertyagunov/honkdb/", ""));
-                String text = Files.readString(file);
+                // A picture is not UTF-8, and each byte is a character here.
+                String text = Files.readString(file, StandardCharsets.ISO_8859_1);
                 // In two parts, so this file does not have them.
                 for (String secret : List.of("hnk" + "_", "PRIVATE " + "KEY-----", "/Use" + "rs/", "/ho" + "me/",
                         "Bearer" + " ey")) {
@@ -432,6 +433,7 @@ final class SecurityTest {
         }
         equal("files", new TreeSet<>(List.of("""
                 .gitattributes .gitignore CHANGELOG.md COMPATIBILITY.md LICENSE README.md SECURITY.md
+                docs/banner.webp
                 docs/guide.md held-tests.txt src/test/java/Cases.java src/test/java/ConformanceTest.java
                 scripts/check.sh src/example/java/EditExample.java src/example/java/FilesExample.java
                 src/example/java/QueryExample.java src/example/java/WriteExample.java
@@ -479,7 +481,7 @@ final class SecurityTest {
         }
         String[] blocks = (Files.readString(Path.of("docs/guide.md")) + Files.readString(Path.of("README.md")))
                 .split("```java\n");
-        equal("examples in the guide and the README", 15, blocks.length - 1);
+        equal("examples in the guide and the README", 16, blocks.length - 1);
         for (int i = 1; i < blocks.length; i++) {
             String block = blocks[i].substring(0, blocks[i].indexOf("```"));
             String body = block.indent(8).replaceAll("(?m)^ +$", "");
