@@ -155,12 +155,11 @@ final class ServerTest {
 
         /** Returns the token of an app, or the one-time password of a person. */
         String addUser(String name, String role, String notes, String... more) throws Exception {
-            List<String> all = new ArrayList<>(List.of("user", "add", database.toString(), name, "--role", role,
-                    "--knowledge", notes, "--days", "1"));
+            List<String> all = new ArrayList<>(List.of(program, "user", "add", database.toString(), name,
+                    "--role", role, "--knowledge", notes, "--days", "1"));
             all.addAll(List.of(more));
-            // The program also writes a sentence about it, which is in the same output here.
-            List<String> lines = run(all.toArray(String[]::new)).strip().lines().toList();
-            return lines.get(lines.size() - 1);
+            // The program also writes sentences for a person, but only to the standard error.
+            return Tests.execute(folder, Map.of(), all, folder.resolve("errors.txt")).strip();
         }
 
         void removeUser(String name) {

@@ -178,8 +178,23 @@ final class Tests {
      * @param command the first part is a full path
      */
     static String execute(Path folder, Map<String, String> environment, List<String> command) throws Exception {
+        return execute(folder, environment, command, null);
+    }
+
+    /**
+     * Is {@link #execute(Path, Map, List)}, but the result has only the standard output.
+     *
+     * @param errors the file for the standard error, or null to have it in the result
+     */
+    static String execute(Path folder, Map<String, String> environment, List<String> command, Path errors)
+            throws Exception {
         isTrue("a full path", Path.of(command.get(0)).isAbsolute());
-        ProcessBuilder builder = new ProcessBuilder(command).directory(folder.toFile()).redirectErrorStream(true);
+        ProcessBuilder builder = new ProcessBuilder(command).directory(folder.toFile());
+        if (errors == null) {
+            builder.redirectErrorStream(true);
+        } else {
+            builder.redirectError(errors.toFile());
+        }
         builder.environment().clear();
         builder.environment().putAll(environment);
         Process process = builder.start();
@@ -189,7 +204,8 @@ final class Tests {
             process.destroyForcibly();
             throw new AssertionError(command.get(0) + " did not end");
         }
-        equal(command.get(0) + " wrote: " + out, 0, process.exitValue());
+        String all = errors == null ? out : out + Files.readString(errors);
+        equal(command.get(0) + " wrote: " + all, 0, process.exitValue());
         return out;
     }
 
