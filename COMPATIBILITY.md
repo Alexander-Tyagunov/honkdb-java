@@ -2,11 +2,11 @@
 
 | | Version |
 | --- | --- |
-| HonkDB in the tests | a build from after 0.3.0, commit `4332b492988cf1ffb2a193590e5095aea196536ab8b3c69ce7508ddfd84cd887` |
-| [Cases of HonkDB for each client](conformance/cases/README.md) | 1.29, from the same commit |
+| HonkDB in the tests | 0.4.0, commit `ec893b5a69fcf466d960de53884f1b69bc78a46bb745b020e20ad9dc4eea8e97` |
+| [Cases of HonkDB for each client](conformance/cases/README.md) | 1.29, from the commit `4332b492988cf1ffb2a193590e5095aea196536ab8b3c69ce7508ddfd84cd887` |
 | Version of the API | 1 |
 | Java | 21.0.13. Before the rename to HonkDB, also 17.0.21, 25.0.5 and 27.0.1 |
-| System | Linux on x86-64, without the tests that need IPv6. Before the rename to HonkDB, macOS on Apple silicon |
+| System | Linux on x86-64. Before the rename to HonkDB, macOS on Apple silicon |
 
 Use HonkDB 0.2.0 or later. It sends back the header `Honk-Request-Check`, and the client refuses each answer
 without it. Some builds with the number 0.1.0 do this too, but they do not read each `float` exactly.
