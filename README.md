@@ -14,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="https://central.sonatype.com/artifact/com.honkdb/honkdb"><img src="https://img.shields.io/badge/Maven%20Central-com.honkdb%3Ahonkdb-2f8f5b" alt="Maven Central: com.honkdb:honkdb"></a>
   <a href="#compatibility"><img src="https://img.shields.io/badge/state-before%201.0-d98a1f" alt="State: before version 1.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache%202.0-3f70f2" alt="Licence: Apache 2.0"></a>
   <a href="#compatibility"><img src="https://img.shields.io/badge/Java-17%20or%20later-9c6b43" alt="Java 17 or later"></a>
