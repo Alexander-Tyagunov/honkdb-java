@@ -34,13 +34,13 @@ compile -cp "$out/main" -d "$out/test" "@$out/test.txt"
 # The tests also compare the list of the files and look for secrets and local paths in them.
 mkdir "$out/tmp"
 run "$jdk/bin/java" -Xmx384m -ea -Djava.io.tmpdir="$out/tmp" -cp "$out/main:$out/test" \
-    io.github.alexandertyagunov.honkdb.Tests "$@" > "$out/tests.txt" 2>&1 || problems+=("a test failed")
+    com.honkdb.Tests "$@" > "$out/tests.txt" 2>&1 || problems+=("a test failed")
 cat "$out/tests.txt"
 
 count() {
     grep -cE "$1" "$out/tests.txt" || true
 }
-found=$(cat src/test/java/io/github/alexandertyagunov/honkdb/*.java | grep -cE '^ +@Test$')
+found=$(cat src/test/java/com/honkdb/*.java | grep -cE '^ +@Test$')
 held=$(grep -c . held-tests.txt || true)
 passed=$(count '^[A-Za-z]+\.[A-Za-z0-9_]+: ok, ')
 failed=$(count '^[A-Za-z]+\.[A-Za-z0-9_]+: FAIL$')

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
 The first version of the client, for HonkDB 0.2.0 or later and version 1 of its API:
 

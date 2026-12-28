@@ -2,7 +2,7 @@
 
 The client talks to `honk serve`. It uses only the Java library.
 
-**There is no release yet.** The names can change until then. The client needs a server that has version 1 of the
+Before version 1.0, a new middle number, such as 0.1 to 0.2, can change names. The client needs a server that has version 1 of the
 [API](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/api/README.md).
 Use HonkDB 0.2.0 or later. The versions in the tests are in [COMPATIBILITY.md](../COMPATIBILITY.md).
 
@@ -27,7 +27,7 @@ The examples work with the demo shop. `honk demo shop.honk` makes it, and the
 a server with it.
 
 The examples on this page are the inside of a method. The package of the client is
-`io.github.alexandertyagunov.honkdb`. The types for data, such as `Result`, are in its class `Types`.
+`com.honkdb`. The types for data, such as `Result`, are in its class `Types`.
 
 ```java
 try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {

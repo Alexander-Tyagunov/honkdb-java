@@ -1,8 +1,8 @@
-import io.github.alexandertyagunov.honkdb.Client;
-import io.github.alexandertyagunov.honkdb.HonkException;
-import io.github.alexandertyagunov.honkdb.Types.ExpectedFile;
-import io.github.alexandertyagunov.honkdb.Types.FilePlace;
-import io.github.alexandertyagunov.honkdb.Types.NewFile;
+import com.honkdb.Client;
+import com.honkdb.HonkException;
+import com.honkdb.Types.ExpectedFile;
+import com.honkdb.Types.FilePlace;
+import com.honkdb.Types.NewFile;
 import java.nio.charset.StandardCharsets;
 
 final class ReplaceFileExample {

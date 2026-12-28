@@ -1,6 +1,6 @@
-import io.github.alexandertyagunov.honkdb.Client;
-import io.github.alexandertyagunov.honkdb.Schemas.SchemaCollection;
-import io.github.alexandertyagunov.honkdb.Schemas.SchemaField;
+import com.honkdb.Client;
+import com.honkdb.Schemas.SchemaCollection;
+import com.honkdb.Schemas.SchemaField;
 
 final class SchemaExample {
     private SchemaExample() {}

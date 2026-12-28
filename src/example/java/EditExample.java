@@ -1,5 +1,5 @@
-import io.github.alexandertyagunov.honkdb.Client;
-import io.github.alexandertyagunov.honkdb.HonkException;
+import com.honkdb.Client;
+import com.honkdb.HonkException;
 import java.util.List;
 import java.util.Map;
 
