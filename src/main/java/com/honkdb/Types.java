@@ -356,8 +356,8 @@ public final class Types {
         /**
          * Any other operation of the server, such as "create_collection", with its members. A member can also
          * be a {@link List} or a {@link Map}. When the members have "expected", it needs at least one value, as in
-         * {@link #expecting}. This is not so for "publish", "go_back" and "set_type", where "expected" is a version or
-         * a hash, and null has a meaning.
+         * {@link #expecting}. This is not so for "publish", "go_back" and the operations for types and shared
+         * settings of a website, where "expected" is a version or a hash, and null has a meaning.
          */
         public static Change operation(String operation, Map<String, ?> members) {
             return new Change(operation, members);

@@ -118,6 +118,12 @@ final class WebsiteTest {
     @Test
     static void resultsOfAWrite() throws Exception {
         String one = "{\"version\":1}";
+        Map<String, Object> settings = new HashMap<>(Map.of("name", "spacing", "settings", List.of()));
+        settings.put("expected", null);
+        // The hash of a type or of shared settings is not a comparison with a record.
+        List<Change> shared = List.of(Change.operation("set_settings", settings),
+                Change.operation("delete_settings", Map.of("name", "spacing", "expected", "a hash")),
+                Change.operation("delete_type", Map.of("name", "hero", "expected", "a hash")));
         AtomicReference<String> next = new AtomicReference<>();
         try (FakeServer fake = new FakeServer((request, out) -> write(out, json(next.get())));
                 Client client = new Client(fake.address(), TOKEN)) {
@@ -127,6 +133,8 @@ final class WebsiteTest {
                     new Row("without a result", List.of(Change.operation("create_content", Map.of())), "", 0),
                     // The write can be saved, so a missing member is not an error.
                     new Row("missing", List.of(PUBLISH), "", -1),
+                    new Row("shared settings", shared, "[" + one + "," + one + "," + one + "]", 3),
+                    new Row("one of three", shared, "[" + one + "]", -2),
                     new Row("one of two", List.of(PUBLISH, PUBLISH), "[" + one + "]", -2),
                     new Row("too many", List.of(PUBLISH), "[" + one + "," + one + "]", -2),
                     new Row("a number", List.of(PUBLISH), "[1]", -2), new Row("null", List.of(PUBLISH), "null", -2),

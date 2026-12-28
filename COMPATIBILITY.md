@@ -2,8 +2,8 @@
 
 | | Version |
 | --- | --- |
-| HonkDB in the tests | a build of 0.2.0 from before the first release, commit `c24aa89345aaa9a456f275c2340da8b1e90da8eb6e93de4de13d2ff020eefbd8` |
-| [Cases of HonkDB for each client](conformance/cases/README.md) | 1.28, from the same commit |
+| HonkDB in the tests | a build from after 0.3.0, commit `4332b492988cf1ffb2a193590e5095aea196536ab8b3c69ce7508ddfd84cd887` |
+| [Cases of HonkDB for each client](conformance/cases/README.md) | 1.29, from the same commit |
 | Version of the API | 1 |
 | Java | 21.0.13. Before the rename to HonkDB, also 17.0.21, 25.0.5 and 27.0.1 |
 | System | Linux on x86-64, without the tests that need IPv6. Before the rename to HonkDB, macOS on Apple silicon |
