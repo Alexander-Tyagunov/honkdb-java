@@ -15,6 +15,7 @@ import io.github.alexandertyagunov.honkdb.KeysTest.KeyServer;
 import io.github.alexandertyagunov.honkdb.Memory.NewNote;
 import io.github.alexandertyagunov.honkdb.Memory.Note;
 import io.github.alexandertyagunov.honkdb.Memory.RecallRequest;
+import io.github.alexandertyagunov.honkdb.Memory.RecallStep;
 import io.github.alexandertyagunov.honkdb.Memory.SavedNote;
 import io.github.alexandertyagunov.honkdb.Memory.Vector;
 import io.github.alexandertyagunov.honkdb.ServerTest.RealServer;
@@ -29,6 +30,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -63,11 +66,12 @@ final class MemoryTest {
             isSent("remember", got, "/v1/write", "\"changes\":[{", "\"op\":\"remember\"", "\"topic\":\"a\"",
                     "\"text\":\"b\"");
             client.remember(NOTE.also("c").about("d").space("e").source("f").pinned(false)
-                    .until(Instant.parse("2027-01-02T03:04:05Z")).replaces(3).links(4, 5)
+                    .until(Instant.parse("2027-01-02T03:04:05Z")).replaces(3).links(4, 5).record(6).cites("orders/17")
                     .vector(new Vector("m", new float[] {0.1f, -2})), "g");
             isSent("all parts", got, "/v1/write", "\"changes\":[{", "\"op\":\"remember\"", "\"topic\":\"a\"",
                     "\"text\":\"b\"", "\"also\":\"c\"", "\"about\":\"d\"", "\"space\":\"e\"", "\"source\":\"f\"",
                     "\"pinned\":false", "\"until\":\"2027-01-02T03:04:05Z\"", "\"replaces\":3", "\"links\":[4,5]",
+                    "\"record\":6", "\"cites\":[\"orders/17\"]",
                     "\"vector\":{", "\"model\":\"m\"", "\"values\":[0.1, -2.0]", "\"reason\":\"g\"");
             client.remember(NOTE.links());
             isTrue("no links", got.getAndSet(null).contains("\"links\":[]"));
@@ -77,9 +81,10 @@ final class MemoryTest {
             client.recall(new RecallRequest());
             equal("recall", "/v1/recall {}", got.getAndSet(null));
             client.recall(new RecallRequest().text("a").topic("b").about("c").space("d").pinned().fromOthers()
-                    .limit(60).maxBytes(0).vector(new Vector("m", new float[] {1})));
+                    .limit(60).maxBytes(0).vector(new Vector("m", new float[] {1})).record(7).ids(1, 2).steps());
             isSent("all filters", got, "/v1/recall", "\"text\":\"a\"", "\"topic\":\"b\"", "\"about\":\"c\"",
                     "\"space\":\"d\"", "\"pinned\":true", "\"from_others\":true", "\"limit\":60", "\"max_bytes\":0",
+                    "\"record\":7", "\"ids\":[1,2]", "\"steps\":true",
                     "\"vector\":{", "\"model\":\"m\"", "\"values\":[1.0]");
 
             // What a program has lost is refused, and not left out.
@@ -102,6 +107,16 @@ final class MemoryTest {
             fails(REQUEST, "vector", () -> recall.vector(null));
             fails(REQUEST, "links", () -> NOTE.links((long[]) null));
             fails(REQUEST, "links", () -> NOTE.links(4, 0));
+            for (long id : new long[] {0, -1}) {
+                fails(REQUEST, "record", () -> NOTE.record(id));
+                fails(REQUEST, "record", () -> recall.record(id));
+                fails(REQUEST, "ids", () -> recall.ids(1, id));
+            }
+            fails(REQUEST, "ids", () -> recall.ids());
+            fails(REQUEST, "ids", () -> recall.ids((long[]) null));
+            fails(REQUEST, "cites", () -> NOTE.cites((String[]) null));
+            fails(REQUEST, "cites", () -> NOTE.cites("orders/17", " "));
+            fails(REQUEST, "cites", () -> NOTE.cites("orders/17", null));
             fails(REQUEST, "until", () -> NOTE.until(null));
             fails(REQUEST, "limit", () -> recall.limit(-1));
             fails(REQUEST, "maxBytes", () -> recall.maxBytes(-1));
@@ -120,6 +135,14 @@ final class MemoryTest {
                 for (Object value : Arrays.asList(null, "", " ", new Json("null"), new Json(" \"\\u0020\" "))) {
                     isRefused(client, with("remember", Map.of("topic", "a", "text", "b"), name, value));
                 }
+            }
+            for (Object value : Arrays.asList(null, "", 0, -1, "01", "orders/17", true, 1.0, List.of(1), Map.of(),
+                    new Json("null"))) {
+                isRefused(client, with("remember", Map.of("topic", "a", "text", "b"), "record", value));
+            }
+            for (Object value : Arrays.asList(null, "orders/17", List.of(1), Arrays.asList("a/1", null), List.of(" "),
+                    Map.of(), new Json("null"), new Json("[\"\"]"))) {
+                isRefused(client, with("remember", Map.of("topic", "a", "text", "b"), "cites", value));
             }
             for (Object value : Arrays.asList(null, 4, "4", Arrays.asList(4, null), List.of(true), new Json("null"),
                     new Json("[4, 0]"))) {
@@ -172,17 +195,18 @@ final class MemoryTest {
                 Client client = new Client(fake.address(), TOKEN)) {
             String full = ONE.substring(0, ONE.length() - 1) + ",\"also\":\"c\",\"about\":\"d\",\"space\":\"e\","
                     + "\"source\":\"f\",\"pinned\":true,\"until\":\"2027-01-01T00:00:00Z\","
-                    + "\"links\":[\"5\",\"6\"],\"new\":[1]}";
+                    + "\"links\":[\"5\",\"6\"],\"record\":\"8\",\"cites\":[\"orders/17\"],\"new\":[1]}";
             next.set("{\"notes\":[" + ONE + "," + full + "],\"more\":3,\"from_others\":4,\"new\":1}");
             var got = client.recall(new RecallRequest());
             Instant created = Instant.parse("2026-12-25T18:00:00Z");
             Instant updated = Instant.parse("2026-12-25T18:00:01.5Z");
             isTrue("the first note", got.notes().get(0).equals(new Note(9007199254740993L, "a", VALUE,
                     Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), false, Optional.empty(),
-                    List.of(), "b", "write", 2, created, updated)));
+                    List.of(), OptionalLong.empty(), List.of(), "b", "write", 2, created, updated)));
             isTrue("the second note", got.notes().get(1).equals(new Note(9007199254740993L, "a", VALUE,
                     Optional.of("c"), Optional.of("d"), Optional.of("e"), Optional.of("f"), true,
-                    Optional.of(Instant.parse("2027-01-01T00:00:00Z")), List.of(5L, 6L), "b", "write", 2,
+                    Optional.of(Instant.parse("2027-01-01T00:00:00Z")), List.of(5L, 6L), OptionalLong.of(8),
+                    List.of("orders/17"), "b", "write", 2,
                     created, updated)));
             equal("numbers", List.of(2, 3L, 4L), List.of(got.notes().size(), got.more(), got.fromOthers()));
 
@@ -196,13 +220,89 @@ final class MemoryTest {
                     {"\"created\":\"2026-12-25T18:00:00Z\",", ""}, {"2026-12-25T18:00:00Z", "today"},
                     {"\"by\":\"b\"", "\"by\":\"b\",\"by\":\"c\""}, {"\"by\":\"b\"", "\"By\":\"b\""},
                     {"\"by\"", "\"links\":[\"0\"],\"by\""}, {"\"by\"", "\"links\":null,\"by\""},
-                    {"\"by\"", "\"Links\":[],\"by\""}}) {
+                    {"\"by\"", "\"Links\":[],\"by\""},
+                    {"\"by\"", "\"record\":\"0\",\"by\""}, {"\"by\"", "\"record\":7,\"by\""},
+                    {"\"by\"", "\"record\":null,\"by\""}, {"\"by\"", "\"record\":\"orders/7\",\"by\""},
+                    {"\"by\"", "\"cites\":null,\"by\""}, {"\"by\"", "\"cites\":\"a/1\",\"by\""},
+                    {"\"by\"", "\"cites\":[1],\"by\""}}) {
                 wrong.add("{\"notes\":[" + ONE.replace(part[0], part[1]) + "],\"more\":0,\"from_others\":0}");
             }
             for (int i = 0; i < wrong.size(); i++) {
                 next.set(wrong.get(i));
                 fails(PROTOCOL, "answer " + i, () -> client.recall(new RecallRequest()));
             }
+        }
+    }
+
+    @Test
+    static void steps() throws Exception {
+        String start = "{\"record\":\"orders/17\",\"by\":\"start\"}";
+        AtomicReference<String> next = new AtomicReference<>(start
+                + ",{\"record\":\"customers/3\",\"by\":\"data\",\"from\":0}"
+                + ",{\"note\":\"9007199254740993\",\"by\":\"words\",\"from\":1,\"score\":4.21}"
+                + ",{\"note\":\"5\",\"by\":\"a later way\",\"score\":0,\"new\":1}");
+        RecallRequest request = new RecallRequest().steps();
+        try (FakeServer fake = new FakeServer((got, out) -> write(out, json(
+                "{\"notes\":[],\"more\":0,\"from_others\":0" + next.get().transform(
+                        steps -> steps.isEmpty() ? "" : ",\"steps\":[" + steps + "]") + "}")));
+                Client client = new Client(fake.address(), TOKEN)) {
+            OptionalInt nowhere = OptionalInt.empty();
+            OptionalDouble noScore = OptionalDouble.empty();
+            equal("steps", List.of(
+                    new RecallStep(OptionalLong.empty(), Optional.of("orders/17"), "start", nowhere, noScore),
+                    new RecallStep(OptionalLong.empty(), Optional.of("customers/3"), "data", OptionalInt.of(0),
+                            noScore),
+                    new RecallStep(OptionalLong.of(9007199254740993L), Optional.empty(), "words", OptionalInt.of(1),
+                            OptionalDouble.of(4.21)),
+                    new RecallStep(OptionalLong.of(5), Optional.empty(), "a later way", nowhere,
+                            OptionalDouble.of(0))), client.recall(request).steps());
+            // The server leaves out an empty list.
+            next.set("");
+            equal("no steps", List.of(), client.recall(request).steps());
+            for (String step : List.of("null", "1", "{'by':'start'}", "{'record':'a/1'}",
+                    "{'record':'a/1','note':'1','by':'x'}", "{'record':1,'by':'x'}", "{'record':'','by':'x'}",
+                    "{'note':1,'by':'x'}", "{'note':'0','by':'x'}", "{'record':'a/1','by':null}",
+                    "{'record':'a/1','by':'x','score':'1'}", "{'record':'a/1','by':'x','score':null}",
+                    "{'record':'a/1','by':'x','score':1e999}",
+                    // A program follows the steps back, so this must come to an end.
+                    "{'record':'a/1','by':'x','from':1}", "{'record':'a/1','by':'x','from':2}",
+                    "{'record':'a/1','by':'x','from':-1}", "{'record':'a/1','by':'x','from':'0'}",
+                    "{'record':'a/1','by':'x','from':null}", "{'record':'a/1','by':'x','from':0.0}")) {
+                next.set(start + "," + step.replace('\'', '"'));
+                fails(PROTOCOL, step, () -> client.recall(request));
+            }
+        }
+    }
+
+    @Test
+    static void server_NotesAboutARecord() throws Exception {
+        try (RealServer server = new RealServer(true); Client admin = server.client("admin");
+                Client writer = server.client("write")) {
+            admin.write(List.of(Change.operation("create_memory", Map.of())));
+            List<Object> row = writer.query("orders | sort id | take 1 | select id, customer").rows().get(0);
+            long order = (Long) row.get(0);
+            long customer = (Long) row.get(1);
+            String place = "orders/" + order;
+            long habit = writer.remember(new NewNote("habit", "Pays late.").about("customers").record(customer)
+                    .cites(place)).id().orElseThrow();
+            long general = writer.remember(new NewNote("habit", "Most pay on time.").about("customers"))
+                    .id().orElseThrow();
+            var found = writer.recall(new RecallRequest().about("orders").record(order).steps());
+            Note note = found.notes().get(0);
+            equal("the note", List.of(habit, OptionalLong.of(customer), List.of(place)),
+                    List.of(note.id(), note.record(), note.cites()));
+            var steps = found.steps();
+            equal("the steps", List.of(place, OptionalInt.empty(), "customers/" + customer, OptionalInt.of(0),
+                            OptionalLong.of(habit), OptionalInt.of(1)),
+                    List.of(steps.get(0).record().orElseThrow(), steps.get(0).from(),
+                            steps.get(1).record().orElseThrow(), steps.get(1).from(), steps.get(2).note(),
+                            steps.get(2).from()));
+            equal("ids", List.of(general), writer.recall(new RecallRequest().ids(general, 999)).notes().stream()
+                    .map(Note::id).toList());
+            equal("a record without a collection", "invalid_value", fails(REQUEST, "record",
+                    () -> writer.recall(new RecallRequest().record(order))).code());
+            equal("a missing record", "record_not_found", fails(REQUEST, "cites",
+                    () -> writer.remember(NOTE.cites("orders/999999"))).code());
         }
     }
 

@@ -390,7 +390,8 @@ final class ConformanceTest {
                     ((Long) body.getOrDefault("limit", 0L)).intValue());
             return () -> client.history(part).changes().size();
         } else if (call.equals("POST /v1/recall") && !body.containsValue(null)
-                && Set.of("text", "topic", "about", "space", "pinned", "from_others", "limit", "max_bytes", "vector")
+                && Set.of("text", "topic", "about", "space", "pinned", "from_others", "limit", "max_bytes", "vector",
+                        "record", "ids", "steps")
                         .containsAll(names)) {
             return () -> {
                 RecallRequest part = new RecallRequest();
@@ -452,9 +453,16 @@ final class ConformanceTest {
             case "pinned" -> (Boolean) value ? part.pinned() : part;
             case "from_others" -> (Boolean) value ? part.fromOthers() : part;
             case "vector" -> part.vector(vector(Cases.object(value)));
+            case "record" -> part.record(Long.parseLong(text(value)));
+            case "ids" -> part.ids(Cases.list(value).stream().mapToLong(id -> Long.parseLong(text(id))).toArray());
+            case "steps" -> (Boolean) value ? part.steps() : part;
             case "limit" -> part.limit(((Long) value).intValue());
             default -> part.maxBytes(((Long) value).intValue());
         };
+    }
+
+    private static String text(Object id) {
+        return id instanceof Num number ? number.text() : String.valueOf(id);
     }
 
     private static Vector vector(Map<String, Object> members) {
@@ -587,6 +595,7 @@ final class ConformanceTest {
                 "health", Client::health, "ready", Client::ready));
         calls.put("info", Client::info);
         calls.put("recall", client -> client.recall(new RecallRequest()));
+        calls.put("content", client -> client.content("pages"));
         calls.put("pattern", client -> client.tryPattern(new PatternRequest("a")));
         calls.put("schema", Client::schema);
         calls.put("export", client -> client.export("a").close());
@@ -613,7 +622,7 @@ final class ConformanceTest {
                 }
             }
         }
-        equal("repeated", Set.of("describe", "download", "export", "health", "history", "info", "pattern", "query",
-                "recall", "schema"), repeated);
+        equal("repeated", Set.of("content", "describe", "download", "export", "health", "history", "info", "pattern",
+                "query", "recall", "schema"), repeated);
     }
 }

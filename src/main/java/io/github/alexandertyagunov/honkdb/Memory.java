@@ -9,6 +9,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.stream.LongStream;
 
@@ -102,6 +104,23 @@ public final class Memory {
         /** Names the collection that the note is about. */
         public NewNote about(String collection) {
             return and("about", needed("about", collection));
+        }
+
+        /**
+         * Says that the note is about one record of the collection in {@link #about}, and not about all of them. Only a
+         * client that can read the record gets the note.
+         */
+        public NewNote record(long id) {
+            Notes.check(Notes.REMEMBER, "record", id);
+            return and("record", id);
+        }
+
+        /** Names the records that show why the note is true, such as "orders/17". The server takes at most 8. */
+        public NewNote cites(String... records) {
+            // Not List.of, which refuses null with another error.
+            List<String> cites = records == null ? null : Arrays.asList(records.clone());
+            Notes.check(Notes.REMEMBER, "cites", cites);
+            return and("cites", cites);
         }
 
         /**
@@ -200,7 +219,7 @@ public final class Memory {
             return and(name, value);
         }
 
-        /** Sets the question. The server compares words and not meanings. */
+        /** Sets the question. The server compares the words and the meaning. Its small model knows English. */
         public RecallRequest text(String question) {
             return and("text", needed("text", question));
         }
@@ -221,6 +240,33 @@ public final class Memory {
         /** Selects only notes about this collection. */
         public RecallRequest about(String collection) {
             return and("about", needed("about", collection));
+        }
+
+        /**
+         * Starts at this record of the collection in {@link #about}. The answer has its notes, those of the records
+         * that it links to, those of its collection, and then those of the complete database.
+         */
+        public RecallRequest record(long id) {
+            if (id <= 0) {
+                throw refuse(Notes.WRONG_RECORD);
+            }
+            return and("record", id);
+        }
+
+        /**
+         * Selects only these notes, such as those of {@link Note#links}. An id that this client cannot get is no error.
+         * An empty list is refused, because without the filter the answer has other notes. The server takes at most 50.
+         */
+        public RecallRequest ids(long... ids) {
+            if (ids == null || ids.length == 0 || LongStream.of(ids).anyMatch(id -> id <= 0)) {
+                throw refuse("ids of a recall must be the ids of notes, and at least one");
+            }
+            return and("ids", LongStream.of(ids).boxed().toList());
+        }
+
+        /** Asks for {@link Recalled#steps}. */
+        public RecallRequest steps() {
+            return and("steps", true);
         }
 
         /** Adds the notes of this space. Without it, only notes without a space come. */
@@ -271,17 +317,41 @@ public final class Memory {
      * @param source where the writer has the note from
      * @param until the time after which no recall returns the note
      * @param links the ids of the linked notes that this client can get. The note can have more of them
+     * @param record the id of the record in the collection {@code about}. It is empty for a note that is not about one
+     *     record
+     * @param cites the records that show why the note is true, such as "orders/17". It has only those that this client
+     *     can read. The note can have more of them
      * @param by the name of the token that wrote the note. The server writes it
      * @param role "admin", "write" or a role of the database. The server writes it
      * @param version for {@link NewNote#replaces} and {@link Client#forget}
      */
     public record Note(
             long id, String topic, String text, Optional<String> also, Optional<String> about, Optional<String> space,
-            Optional<String> source, boolean pinned, Optional<Instant> until, List<Long> links, String by, String role,
-            long version, Instant created, Instant updated) {
+            Optional<String> source, boolean pinned, Optional<Instant> until, List<Long> links, OptionalLong record,
+            List<String> cites, String by, String role, long version, Instant created, Instant updated) {
         @Override
         public String toString() {
             return "Note";
+        }
+    }
+
+    /**
+     * How a recall came to a record or to a note. Follow {@code from} to see the whole way. It ends, because it is
+     * always an earlier step.
+     *
+     * @param note the id of a note, which can be missing in the notes of the answer. It is empty when the step has a
+     *     record
+     * @param record a record, such as "orders/17". It is empty when the step has a note
+     * @param by "start", "data" for a link field, "about", "words", "meaning", "link" for a link between two notes, or
+     *     a later word
+     * @param from the place of the earlier step in {@link Recalled#steps}
+     * @param score compare it only with others of the same answer
+     */
+    public record RecallStep(
+            OptionalLong note, Optional<String> record, String by, OptionalInt from, OptionalDouble score) {
+        @Override
+        public String toString() {
+            return "RecallStep";
         }
     }
 
@@ -292,9 +362,11 @@ public final class Memory {
      * @param more the number of notes that fit and are not here
      * @param fromOthers the number of notes that fit, are not here and come from clients with a role of the database.
      *     For a client with such a role it is always 0, which does not mean that there are none
+     * @param steps empty without {@link RecallRequest#steps}
      * @param requestId finds the call in the log of the server
      */
-    public record Recalled(List<Note> notes, long more, long fromOthers, String requestId) {
+    public record Recalled(
+            List<Note> notes, long more, long fromOthers, List<RecallStep> steps, String requestId) {
         @Override
         public String toString() {
             return "Recalled(" + notes.size() + " notes)";

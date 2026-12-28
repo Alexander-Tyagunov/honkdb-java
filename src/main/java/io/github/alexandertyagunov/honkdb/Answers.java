@@ -40,34 +40,36 @@ final class Answers {
     private static final int MAX_ROWS = 100_000;
     private static final int MAX_COLUMNS = 10_000;
     /** An answer of 17 MiB could have many more empty values, and each one needs much more memory than text. */
-    private static final int MAX_VALUES = 4_000_000;
+    static final int MAX_VALUES = 4_000_000;
     private static final int MAX_FIELDS = 1_000_000;
     static final int MAX_ENTRIES = 10_000;
 
     /** The names that this client reads in an answer. */
     static final Set<String> NAMES = Set.of(
             "about", "access", "added_fields", "after", "also", "at", "auto", "before", "breaks", "by", "caller",
-            "can_remember", "change", "changed", "changes", "checks", "choices", "code", "collection", "collections",
-            "column", "columns", "committed", "computed", "condition", "count", "created", "cut", "database_role",
-            "days", "default", "default_expression", "defaults", "defaults_complete", "deleted", "dry_run",
-            "elapsed_us", "empty", "end", "error", "examples", "expression", "field", "fields", "file", "filled",
-            "fits", "from_others", "hint", "history", "id", "idempotency", "indexed", "inserted", "inserted_ids",
-            "is_filtered", "level", "limits", "links", "links_changed", "load_bytes", "memory", "message", "more",
-            "name", "note", "notes", "older_versions", "outside", "parts", "pinned", "plan", "position", "reason",
-            "record", "records", "refs", "refs_complete", "renamed", "request_bytes", "required", "reuse_risk",
-            "role", "roles_changed", "roles_not_changed", "rows", "rules", "rules_changed", "scanned", "schema",
-            "schema_changes", "schema_kept", "second_links", "seconds", "sha256", "size", "source", "space", "start",
-            "states", "stats", "stops_at", "target", "text", "to", "topic", "triggers", "truncated", "type", "types",
-            "undoes", "unique", "unique_together", "until", "updated", "use", "values", "version",
-            "visible_to_roles", "writable_by_roles", "zone");
+            "can_remember", "change", "changed", "changes", "checks", "choices", "cites", "code", "collection",
+            "collections", "column", "columns", "committed", "computed", "condition", "count", "created", "cut",
+            "database_role", "days", "default", "default_expression", "defaults", "defaults_complete", "deleted",
+            "dry_run", "elapsed_us", "empty", "end", "error", "examples", "expression", "field", "fields", "file",
+            "filled", "fits", "from", "from_others", "hint", "history", "id", "idempotency", "indexed", "inserted",
+            "inserted_ids", "is_filtered", "level", "limits", "links", "links_changed", "load_bytes", "memory",
+            "message", "more", "name", "next", "note", "notes", "older_versions", "outside", "parts", "pinned", "plan",
+            "position", "reason", "record", "records", "refs", "refs_complete", "renamed", "request_bytes", "required",
+            "reuse_risk", "role", "roles_changed", "roles_not_changed", "rows", "rules", "rules_changed", "scanned",
+            "schema", "schema_changes", "schema_kept", "score", "second_links", "seconds", "sha256", "size", "source",
+            "space", "start", "states", "stats", "steps", "stops_at", "target", "text", "to", "topic", "triggers",
+            "truncated", "type", "types", "undoes", "unique", "unique_together", "until", "updated", "use", "values",
+            "version", "visible_to_roles", "writable_by_roles", "zone");
 
     /** What the reader must know about the changes of a request. */
-    record Asked(int changes, int notes, boolean addsFields, boolean renames) {
+    record Asked(int changes, int notes, int content, boolean addsFields, boolean renames) {
         static Asked by(List<Change> changes) {
             Set<String> operations = new HashSet<>();
             changes.forEach(change -> operations.add(change.operation));
             int notes = (int) changes.stream().filter(change -> change.operation.equals(Notes.REMEMBER)).count();
-            return new Asked(changes.size(), notes, operations.contains(Change.ADD_FIELDS),
+            int content = (int) changes.stream()
+                    .filter(change -> Contents.OPERATIONS.contains(change.operation)).count();
+            return new Asked(changes.size(), notes, content, operations.contains(Change.ADD_FIELDS),
                     operations.contains(Change.RENAME_FIELD) || operations.contains(Change.RENAME_COLLECTION));
         }
     }
@@ -223,6 +225,7 @@ final class Answers {
             boolean isSchemaKept;
             String note = "";
             List<SavedNote> notes;
+            List<Map<String, Object>> content;
             final Map<String, Json> other = new LinkedHashMap<>();
         };
         object(body, in -> name -> {
@@ -240,6 +243,7 @@ final class Answers {
                 case "schema_kept" -> read.isSchemaKept = in.bool();
                 case "note" -> read.note = in.string();
                 case "notes" -> read.notes = in.array(asked.notes, one -> Notes.saved(one, false));
+                case "content" -> read.content = Contents.results(in, asked);
                 default -> read.other.put(name, in.json());
             }
         });
@@ -254,7 +258,8 @@ final class Answers {
                 told(isTold, read.fields), told(isTold, read.links),
                 told(read.renamed != null || !asked.renames && !isReplayed, read.renamed),
                 read.isSchemaKept || !isReplayed ? Optional.of(read.isSchemaKept) : Optional.empty(), sent(read.note),
-                Notes.told(read.notes, asked.notes, isReplayed), Collections.unmodifiableMap(read.other),
+                Notes.told(read.notes, asked.notes, isReplayed), Contents.told(read.content, asked),
+                Collections.unmodifiableMap(read.other),
                 isReplayed, requestId);
     }
 
@@ -377,7 +382,7 @@ final class Answers {
                 case "committed" -> is[0] = in.bool();
                 case "dry_run" -> is[1] = in.bool();
                 case "types", "records", "triggers", "added_fields", "second_links", "renamed", "roles_changed",
-                        "notes" -> in.pass();
+                        "notes", "content" -> in.pass();
                 case "more" -> {
                     if (!in.isNull()) {
                         JsonReader.integer(in.number());
@@ -403,6 +408,7 @@ final class Answers {
             String olderVersions = "";
             String reuseRisk = "";
             List<SavedNote> notes;
+            List<Map<String, Object>> content;
             boolean isSchemaKept;
             final Map<String, Json> other = new LinkedHashMap<>();
         };
@@ -421,6 +427,7 @@ final class Answers {
                 case "reuse_risk" -> read.reuseRisk = in.string();
                 case "schema_kept" -> read.isSchemaKept = in.bool();
                 case "notes" -> read.notes = in.array(asked.notes, one -> Notes.saved(one, true));
+                case "content" -> read.content = Contents.results(in, asked);
                 case "committed", "dry_run" -> in.bool();
                 default -> read.other.put(name, in.json());
             }
@@ -432,7 +439,8 @@ final class Answers {
                 changes, read.more, read.triggers, told(isTold, read.fields), told(isTold, read.links),
                 told(read.renamed != null || !asked.renames, read.renamed), Optional.ofNullable(read.roles),
                 sent(read.outside), sent(read.olderVersions), sent(read.reuseRisk), read.isSchemaKept,
-                Notes.told(read.notes, asked.notes, false), Collections.unmodifiableMap(read.other), requestId);
+                Notes.told(read.notes, asked.notes, false), Contents.told(read.content, asked),
+                Collections.unmodifiableMap(read.other), requestId);
     }
 
     /** Reads a history. The collection is that of a request for one record. */

@@ -6,6 +6,7 @@ import static io.github.alexandertyagunov.honkdb.HonkException.refuse;
 
 import io.github.alexandertyagunov.honkdb.JsonReader.Wrong;
 import io.github.alexandertyagunov.honkdb.Memory.Note;
+import io.github.alexandertyagunov.honkdb.Memory.RecallStep;
 import io.github.alexandertyagunov.honkdb.Memory.Recalled;
 import io.github.alexandertyagunov.honkdb.Memory.SavedNote;
 import io.github.alexandertyagunov.honkdb.Types.Json;
@@ -15,6 +16,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 
 /** Checks the notes of a request and reads those of an answer. */
@@ -23,6 +26,8 @@ final class Notes {
     static final String FORGET = "forget";
     static final String WRONG_VECTOR =
             "a vector needs the name of a model and at least one number, and each number must be finite";
+    static final String WRONG_RECORD =
+            "record must be the id of the record, from 1 to 9223372036854775807. Without one, leave it out";
     private static final int MAX_NOTES = 10_000;
 
     private Notes() {}
@@ -60,6 +65,17 @@ final class Notes {
                             + "none");
                 }
             }
+            case "record" -> {
+                if (!Values.isId(value)) {
+                    throw refuse(WRONG_RECORD);
+                }
+            }
+            case "cites" -> {
+                if (!areCites(value)) {
+                    throw refuse("cites of a note must be a list of records, such as orders/17. Leave it out when the "
+                            + "note has none");
+                }
+            }
             case "vector" -> {
                 if (!isVector(value)) {
                     throw refuse(WRONG_VECTOR);
@@ -73,6 +89,12 @@ final class Notes {
     private static boolean areLinks(Object value) {
         return value instanceof List<?> list ? list.stream().allMatch(Values::isId)
                 : Values.fits(value, in -> areLinks(in.array(Integer.MAX_VALUE, JsonReader::json)));
+    }
+
+    private static boolean areCites(Object value) {
+        return value instanceof List<?> list ? list.stream().allMatch(Notes::isName)
+                : Values.fits(value, in -> in.array(Integer.MAX_VALUE, JsonReader::string).stream()
+                        .noneMatch(String::isBlank));
     }
 
     static boolean isVector(Object value) {
@@ -134,16 +156,66 @@ final class Notes {
             List<Note> notes;
             Long more;
             Long fromOthers;
+            List<RecallStep> steps = List.of();
         };
         Answers.object(body, in -> name -> {
             switch (name) {
                 case "notes" -> read.notes = in.array("notes", MAX_NOTES, Notes::note);
                 case "more" -> read.more = in.isNull() ? null : in.count();
+                // The server leaves out an empty list.
+                case "steps" -> {
+                    int[] place = {0};
+                    read.steps = in.array("steps", MAX_NOTES, one -> step(one, place[0]++));
+                }
                 case "from_others" -> read.fromOthers = in.isNull() ? null : in.count();
                 default -> in.skip();
             }
         });
-        return new Recalled(needed(read.notes), needed(read.more), needed(read.fromOthers), requestId);
+        return new Recalled(needed(read.notes), needed(read.more), needed(read.fromOthers), read.steps, requestId);
+    }
+
+    /**
+     * Reads the step at this place. It must come from an earlier one, so that a program that follows the steps comes to
+     * an end.
+     */
+    private static RecallStep step(JsonReader in, int place) {
+        var read = new Object() {
+            OptionalLong note = OptionalLong.empty();
+            String record = "";
+            String by = "";
+            OptionalInt from = OptionalInt.empty();
+            OptionalDouble score = OptionalDouble.empty();
+        };
+        in.members(Answers.NAMES, name -> {
+            switch (name) {
+                case "note" -> read.note = OptionalLong.of(in.id());
+                case "record" -> read.record = in.string();
+                case "by" -> read.by = in.string();
+                case "from" -> read.from = OptionalInt.of(place(in, place));
+                case "score" -> read.score = OptionalDouble.of(score(in));
+                default -> in.skip();
+            }
+        });
+        if (read.by.isEmpty() || read.note.isPresent() != read.record.isEmpty()) {
+            throw new Wrong();
+        }
+        return new RecallStep(read.note, sent(read.record), read.by, read.from, read.score);
+    }
+
+    private static int place(JsonReader in, int end) {
+        long from = JsonReader.integer(in.number());
+        if (from < 0 || from >= end) {
+            throw new Wrong();
+        }
+        return (int) from;
+    }
+
+    private static double score(JsonReader in) {
+        double score = Double.parseDouble(in.number());
+        if (Double.isInfinite(score)) {
+            throw new Wrong();
+        }
+        return score;
     }
 
     private static Note note(JsonReader in) {
@@ -158,6 +230,8 @@ final class Notes {
             boolean isPinned;
             Instant until;
             List<Long> links = List.of();
+            OptionalLong record = OptionalLong.empty();
+            List<String> cites = List.of();
             String by = "";
             String role = "";
             long version;
@@ -176,6 +250,8 @@ final class Notes {
                 case "pinned" -> read.isPinned = in.bool();
                 case "until" -> read.until = in.isNull() ? null : time(in);
                 case "links" -> read.links = in.array("links", MAX_NOTES, JsonReader::id);
+                case "record" -> read.record = OptionalLong.of(in.id());
+                case "cites" -> read.cites = in.array("cites", MAX_NOTES, JsonReader::string);
                 case "by" -> read.by = in.string();
                 case "role" -> read.role = in.string();
                 case "version" -> read.version = in.count();
@@ -188,8 +264,8 @@ final class Notes {
             throw new Wrong();
         }
         return new Note(read.id, read.topic, read.text, sent(read.also), sent(read.about), sent(read.space),
-                sent(read.source), read.isPinned, Optional.ofNullable(read.until), read.links, read.by, read.role,
-                read.version, needed(read.created), needed(read.updated));
+                sent(read.source), read.isPinned, Optional.ofNullable(read.until), read.links, read.record, read.cites,
+                read.by, read.role, read.version, needed(read.created), needed(read.updated));
     }
 
     private static Instant time(JsonReader in) {

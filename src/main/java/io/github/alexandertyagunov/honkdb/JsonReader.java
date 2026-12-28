@@ -248,6 +248,16 @@ final class JsonReader {
         return next() == '[';
     }
 
+    /** Tells if an object is next. */
+    boolean isObject() {
+        return next() == '{';
+    }
+
+    /** Tells if true or false is next. */
+    boolean isBool() {
+        return next() == 't' || next() == 'f';
+    }
+
     boolean bool() {
         boolean isTrue = next() == 't';
         word(isTrue ? "true" : "false");

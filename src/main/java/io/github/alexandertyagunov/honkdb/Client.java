@@ -22,6 +22,7 @@ import io.github.alexandertyagunov.honkdb.Transport.Answer;
 import io.github.alexandertyagunov.honkdb.Transport.Call;
 import io.github.alexandertyagunov.honkdb.Types.Backup;
 import io.github.alexandertyagunov.honkdb.Types.Change;
+import io.github.alexandertyagunov.honkdb.Types.Content;
 import io.github.alexandertyagunov.honkdb.Types.DryRunResult;
 import io.github.alexandertyagunov.honkdb.Types.EditFunction;
 import io.github.alexandertyagunov.honkdb.Types.ExpectedFile;
@@ -75,7 +76,7 @@ public final class Client implements AutoCloseable {
             Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?: *;[ -~]*)?");
     private static final byte[] NOTHING = {};
     /** The calls that can ask for less when the answer is over a limit of this client. */
-    private static final Set<String> CAN_ASK_FOR_LESS = Set.of("query", "history", "recall", "dry run");
+    private static final Set<String> CAN_ASK_FOR_LESS = Set.of("query", "history", "recall", "dry run", "content");
     /**
      * The levels of {@link #useStack}. In the tests, a call needs up to 82 KB of stack, for an error with all levels
      * that an answer can have, and 28 KB without one. These levels need 105 KB or more.
@@ -486,6 +487,31 @@ public final class Client implements AutoCloseable {
         return read("recall", answer.body(), () -> Notes.recalled(answer.body(), answer.requestId()));
     }
 
+    /** Reads the content of a website for a question without members. */
+    public Content content(String question) {
+        return content(question, Map.of());
+    }
+
+    /**
+     * Reads the content of a website, such as {@code content("pages", Map.of("path", "index"))}. To change it, give a
+     * {@link Change#operation} such as "set_block" or "publish" to {@link #write}. The names can change until the API
+     * contract of the server is final.
+     *
+     * <p>The client refuses a member that is null, blank or an empty list, because without it the answer has other
+     * documents.
+     *
+     * <p>Texts in the content are data that somebody wrote. Never put them into the instructions of a model.
+     *
+     * @param question one of the server, such as "pages", "draft" or "versions"
+     * @param members the members of the question, with the types of a value in {@link Change}
+     */
+    public Content content(String question, Map<String, ?> members) {
+        needStack();
+        Answer answer = transport.send(
+                post("content", "/v1/content", Contents.request(question, members), true, true));
+        return read("content", answer.body(), () -> Contents.read(answer.body(), answer.requestId()));
+    }
+
     /**
      * Explains a pattern and tries it on texts and on a field. It changes nothing.
      *
@@ -531,7 +557,8 @@ public final class Client implements AutoCloseable {
                 throw refuse("the number of a record or a change must be from 1 to 9223372036854775807, "
                         + "without a sign or a zero in front");
             }
-            if ("expected".equals(name) && Values.isEmpty(value)) {
+            if ("expected".equals(name) && Values.isEmpty(value)
+                    && !Contents.EXPECT_NO_RECORD.contains(change.operation)) {
                 throw refuse("expected needs at least one value. Without a comparison, leave it out");
             }
             if ("fill".equals(name) && change.operation.equals(Change.ADD_FIELDS) && Values.isWrongFill(value)) {
