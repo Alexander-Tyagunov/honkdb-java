@@ -204,16 +204,12 @@ final class RenameTest {
         });
     }
 
-    private static Change roles(String name, String rule) {
-        return Change.operation("set_roles", Map.of("roles", List.of(Map.of("name", name, "rule", rule))));
-    }
-
     @Test
     static void server_Rename() throws Exception {
         try (RealServer server = new RealServer(); Client admin = server.client("admin")) {
             String token = server.token("write");
-            admin.write(List.of(collection("notes", "text", "string"), collection("links", "note", "link notes"),
-                    roles("reader", "read notes")));
+            admin.write(List.of(collection("notes", "text", "string"), collection("links", "note", "link notes")));
+            server.setRole("reader", "read notes");
             Change change = Change.renameCollection("notes", "papers");
             var dry = admin.dryRun(List.of(change));
             Renamed line = dry.renamed().orElseThrow().get(0);
@@ -273,24 +269,23 @@ final class RenameTest {
                 Client admin = server.client("admin")) {
             String token = server.token("worker");
             long products = (Long) one(admin, "products | agg count()");
-            Runnable take = () -> admin.write(List.of(roles("worker", "read products")));
+            Runnable take = () -> server.setRole("worker", "read products");
             try (LosingProxy proxy = loseFirst(server, take); Client client = proxy.client(token, true)) {
                 Change insert = Change.insert("products", Map.of("name", "Lamp", "price", "1"));
                 fails(SAVED, "write", () -> client.write(List.of(insert)));
                 equal("records, writes", List.of(products + 1, 2),
                         List.of(one(admin, "products | agg count()"), proxy.writes.get()));
             }
-            // Without the complete role, the client does not learn if the server keeps keys. So it repeats nothing.
-            admin.write(List.of(roles("worker", "write products")));
-            Change noRoles = Change.operation("set_roles", Map.of("roles", List.of()));
-            try (LosingProxy proxy = loseFirst(server, () -> admin.write(List.of(noRoles)));
-                    Client client = proxy.client(token, true)) {
+            // Without the user, the client does not learn if the server keeps keys. So it repeats nothing.
+            server.setRole("worker", "write products");
+            String guest = server.token("guest", "worker");
+            try (LosingProxy proxy = loseFirst(server, () -> server.removeUser("guest"));
+                    Client client = proxy.client(guest, true)) {
                 Change insert = Change.insert("products", Map.of("name", "Lamp", "price", "1"));
-                fails(UNKNOWN, "without the role", () -> client.write(List.of(insert)));
-                equal("without the role: records, writes", List.of(products + 2, 1),
+                fails(UNKNOWN, "without the user", () -> client.write(List.of(insert)));
+                equal("without the user: records, writes", List.of(products + 2, 1),
                         List.of(one(admin, "products | agg count()"), proxy.writes.get()));
             }
-            admin.write(List.of(roles("worker", "write products")));
             AtomicInteger runs = new AtomicInteger();
             try (LosingProxy proxy = loseFirst(server, take); Client client = proxy.client(token, true)) {
                 fails(SAVED, "edit", () -> client.edit("products", 1, List.of("name"),

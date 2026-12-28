@@ -21,15 +21,26 @@ import io.github.alexandertyagunov.honkdb.Types.Query;
 import io.github.alexandertyagunov.honkdb.Types.Result;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.SecureRandom;
+import java.security.Signature;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +66,7 @@ final class ServerTest {
         private final Path log = folder.resolve("log.txt");
         private final String program;
         private Process process;
+        private Person owner;
         volatile int port;
 
         RealServer(String... options) throws Exception {
@@ -67,15 +79,16 @@ final class ServerTest {
 
         /** Runs a command of the program on the database before the server starts. */
         RealServer(boolean isDemo, List<String> command, String... options) throws Exception {
-            this(isDemo, command, true, List.of(options));
+            this(isDemo, command, "", true, List.of(options));
         }
 
-        static RealServer withoutBackups(List<String> options) throws Exception {
-            return new RealServer(false, List.of(), false, options);
+        /** The owner of the file makes the changes before the server starts. */
+        static RealServer withoutBackups(List<String> options, String changes) throws Exception {
+            return new RealServer(false, List.of(), changes, false, options);
         }
 
-        private RealServer(boolean isDemo, List<String> command, boolean hasBackups, List<String> options)
-                throws Exception {
+        private RealServer(boolean isDemo, List<String> command, String changes, boolean hasBackups,
+                List<String> options) throws Exception {
             program = System.getenv().getOrDefault("HONK_BIN", "");
             if (program.isEmpty()) {
                 throw new Skipped("HONK_BIN is not set");
@@ -85,6 +98,10 @@ final class ServerTest {
                 List<String> all = new ArrayList<>(command);
                 all.add(1, database.toString());
                 run(all.toArray(String[]::new));
+            }
+            if (!changes.isEmpty()) {
+                Path file = Files.writeString(folder.resolve("changes.json"), changes);
+                run("schema", "apply", database.toString(), "--file", file.toString());
             }
             start(hasBackups, options);
         }
@@ -131,10 +148,94 @@ final class ServerTest {
             return token(role, role);
         }
 
+        /** Adds an app that can also use the notes of agents, as far as its role permits it. */
         String token(String name, String role) throws Exception {
-            String out = run("token", "add", database.toString(), name, "--role", role);
-            return Arrays.stream(out.split("\\s+")).filter(word -> word.startsWith("hnk" + "_")).findFirst()
-                    .orElseThrow(() -> new AssertionError("there is no token in the output"));
+            return addUser(name, role, Map.of("read", "use", "write", "add").getOrDefault(role, "none"));
+        }
+
+        /** Returns the token of an app, or the one-time password of a person. */
+        String addUser(String name, String role, String notes, String... more) throws Exception {
+            List<String> all = new ArrayList<>(List.of("user", "add", database.toString(), name, "--role", role,
+                    "--knowledge", notes, "--days", "1"));
+            all.addAll(List.of(more));
+            // The program also writes a sentence about it, which is in the same output here.
+            List<String> lines = run(all.toArray(String[]::new)).strip().lines().toList();
+            return lines.get(lines.size() - 1);
+        }
+
+        void removeUser(String name) {
+            try {
+                run("user", "remove", database.toString(), name);
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        /** Somebody who can sign. The client has no call for this, because an app cannot do it. */
+        record Person(String token, PrivateKey key) {}
+
+        /** Adds a person, who joins with a one-time password. */
+        Person join(String name, String role, String notes) throws Exception {
+            String password = addUser(name, role, notes, "--person");
+            KeyPair keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+            byte[] secret = new byte[32];
+            new SecureRandom().nextBytes(secret);
+            String token = "hnk" + "_" + HexFormat.of().formatHex(secret);
+            // The key is the last part of its usual form.
+            byte[] encoded = keys.getPublic().getEncoded();
+            String confirm = HexFormat.of().formatHex(encoded, encoded.length - 32, encoded.length);
+            post("/v1/join", null, "{\"password\":\"" + password + "\",\"computer\":\"test\",\"key_sha256\":\""
+                    + sha256(token) + "\",\"confirm_key\":\"" + confirm + "\"}", "");
+            return new Person(token, keys.getPrivate());
+        }
+
+        /** Returns the header for one request of a person, as docs/api/README.md of HonkDB describes it. */
+        String sign(Person who, String path, String body) throws Exception {
+            Map<String, Object> given = Cases.object(new Cases.Json(post("/v1/sign", who, "", "")).read());
+            String text = String.join("\n", "honk-signature-1", (String) given.get("instance"),
+                    (String) given.get("value"), "POST " + path, sha256(body), "");
+            Signature signature = Signature.getInstance("Ed25519");
+            signature.initSign(who.key());
+            signature.update(text.getBytes(StandardCharsets.UTF_8));
+            return given.get("value") + "." + HexFormat.of().formatHex(signature.sign());
+        }
+
+        private static String sha256(String text) throws Exception {
+            return HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        /** Sends a request that must work, without the client. */
+        private String post(String path, Person who, String body, String signature) throws Exception {
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                    .POST(HttpRequest.BodyPublishers.ofString(body));
+            if (!body.isEmpty()) {
+                request.header("Content-Type", "application/json");
+            }
+            if (who != null) {
+                request.header("Authorization", "Bearer " + who.token());
+            }
+            if (!signature.isEmpty()) {
+                request.header("Honk-Signature", signature);
+            }
+            HttpClient sender = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+            HttpResponse<String> answer = sender.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            equal(path + ": " + answer.body(), 200, answer.statusCode());
+            return answer.body();
+        }
+
+        /** Gives a role of the database its rule while the server runs. A person must sign that. */
+        void setRole(String name, String rule) {
+            try {
+                if (owner == null) {
+                    owner = join("owner", "admin", "none");
+                }
+                String body = "{\"changes\":[{\"op\":\"set_roles\",\"roles\":[{\"name\":\"" + name + "\",\"rule\":\""
+                        + rule + "\"}]}]}";
+                post("/v1/write", owner, body, sign(owner, "/v1/write", body));
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
         }
 
         Client client(String role) throws Exception {

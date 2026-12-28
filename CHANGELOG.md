@@ -52,3 +52,5 @@ The first version of the client, for HonkDB 0.2.0 or later and version 1 of its 
 - `other` of a write and a dry run has the members of the answer that this version does not read.
 - After a write, a code that this version does not know gives `UnknownOutcome` with every status.
 - A dry run without a readable answer is `UnknownOutcome`.
+- The client knows the codes `already_used`, `role_in_use` and `wrong_signature` of HonkDB. A write with one of them
+  saved nothing.

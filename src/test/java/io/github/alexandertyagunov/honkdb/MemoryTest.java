@@ -283,10 +283,6 @@ final class MemoryTest {
         }
     }
 
-    private static Change roles(String rule) {
-        return Change.operation("set_roles", Map.of("roles", List.of(Map.of("name", "worker", "rule", rule))));
-    }
-
     private static List<Note> topic(Client client, String topic) {
         return client.recall(new RecallRequest().topic(topic)).notes();
     }
@@ -388,7 +384,7 @@ final class MemoryTest {
         try (Client worker = server.client("worker")) {
             equal("a role without the memory", "not_allowed",
                     fails(AUTH, "a role without the memory", () -> worker.remember(NOTE)).code());
-            admin.write(List.of(roles("read products; write memories")));
+            server.setRole("worker", "read products; write memories");
             worker.remember(new NewNote("vat for me", "0%"));
         }
         RecallRequest vat = new RecallRequest().text("vat");

@@ -94,9 +94,8 @@ final class IdsTest {
     static void server_RepeatedAnswers() throws Exception {
         AtomicReference<String> last = new AtomicReference<>("");
         try (RealServer server = new RealServer(); Client admin = server.client("admin")) {
-            admin.write(List.of(EditServerTest.collection("notes", "owner", "string", "text", "string"),
-                    Change.operation("set_roles", Map.of("roles",
-                            List.of(Map.of("name", "own", "rule", "write notes where owner = me()"))))));
+            admin.write(List.of(EditServerTest.collection("notes", "owner", "string", "text", "string")));
+            server.setRole("own", "write notes where owner = me()");
             FakeServer.Handler handler = (request, out) -> {
                 if (request.target().equals("/v1/write")) {
                     // Each token has its own keys.
