@@ -15,11 +15,17 @@ import io.github.alexandertyagunov.honkdb.Types.HistoryRequest;
 import io.github.alexandertyagunov.honkdb.Types.Json;
 import io.github.alexandertyagunov.honkdb.Types.NewFile;
 import io.github.alexandertyagunov.honkdb.Types.State;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /** Names that an answer has twice, records without an id, and the requests that the client repeats. */
 final class NamesTest {
@@ -31,6 +37,26 @@ final class NamesTest {
     private static final String ENTRY = "\"change\":1,\"at\":\"2026-12-24T04:33:42Z\",\"records\":1";
 
     private NamesTest() {}
+
+    /** Another form of a name that is missing in the list, such as "Content", would not be an error. */
+    @Test
+    static void theListOfNamesIsComplete() throws Exception {
+        Set<String> want = new TreeSet<>();
+        Pattern text = Pattern.compile("\"([a-z0-9_]+)\"");
+        Pattern read = Pattern.compile("(?:case |name\\.equals\\(|answer\\.get\\()"
+                + "((?:\"[a-z0-9_]+\"[,\\s]*)+)(?:->|\\))");
+        try (Stream<Path> files = Files.list(Path.of("src/main/java/io/github/alexandertyagunov/honkdb"))) {
+            for (Path file : files.toList()) {
+                read.matcher(Files.readString(file)).results()
+                        .flatMap(names -> text.matcher(names.group(1)).results())
+                        .forEach(name -> want.add(name.group(1)));
+            }
+        }
+        // The types of values, and two members of a request.
+        want.removeAll(Set.of("appointment", "bool", "choice", "date", "decimal", "float", "int", "json", "link",
+                "money", "string", "timestamp", "replaces", "vector"));
+        equal("the names", want, new TreeSet<>(Answers.NAMES));
+    }
 
     private static String result(String type, String value) {
         return "{\"columns\":[\"a\"],\"types\":[\"" + type + "\"],\"rows\":[[" + value

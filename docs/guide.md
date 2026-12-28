@@ -857,7 +857,7 @@ connection. This is slower.
 | Size of an answer | 17 MiB |
 | Rows, columns and values in the answer to a query | 100,000, 10,000 and 4,000,000 |
 | Field values in the answer to a history, a write or a `dryRun`, with the types of the fields | 1,000,000 |
-| Entries of a history, notes of a `recall`, and records of one change or a `dryRun` | 10,000 |
+| Entries of a history, notes and steps of a `recall`, and records of one change or a `dryRun` | 10,000 |
 | Names in one object of an answer, but not in a `json` value or the labels of a load | 10,000 |
 | Parameters of a query | 1,000 |
 | Values in the list of a parameter | 10,000 |
