@@ -37,7 +37,11 @@ cp pom.xml "$out/$name.pom"
 others=$("$jdk/bin/jar" --list --file "$out/$name.jar" |
     grep -vE '/$|^com/honkdb/[A-Za-z0-9$]+\.class$|^module-info\.class$|^META-INF/(LICENSE|MANIFEST\.MF)$' || true)
 [ -z "$others" ] || { echo "other files: $others" >&2; exit 1; }
-[ "$(find "$work/sources" -name '*.java' | wc -l)" -eq "$(wc -l < "$work/files")" ]
+# The sources are the files of the commit, and nothing else that lies in the folder.
+git ls-files src/main/java | sed 's#^src/main/java/##' | sort > "$work/expected"
+"$jdk/bin/jar" --list --file "$out/$name-sources.jar" |
+    grep -vE '/$|^META-INF/(LICENSE|MANIFEST\.MF)$' | sort > "$work/found"
+diff "$work/expected" "$work/found"
 for text in 'hnk''_[A-Za-z0-9]{16}' 'PRIVATE ''KEY-----' '/Use''rs/' '/ho''me/'; do
     if grep -rnE -- "$text" "$work" "$out/$name.pom"; then
         echo "remove the lines above" >&2
