@@ -69,32 +69,44 @@ final class ConformanceTest {
     private static final class CaseServer implements AutoCloseable {
         private final RealServer server;
         private final Map<String, String> tokens = new HashMap<>();
+        private final Map<String, RealServer.Person> people = new HashMap<>();
         private final Map<String, Client> clients = new HashMap<>();
 
         /** Starts a server. More is the text of a list with more changes, or an empty text. */
         CaseServer(List<?> options, String more) throws Exception {
             Cases.Json json = Cases.open("setup.json");
-            Map<String, Object> setup = Cases.file(json, Set.of("options", "changes", "tokens"));
+            Map<String, Object> setup = Cases.file(json, Set.of("options", "changes", "tokens", "people",
+                    "knowledge"));
             List<String> all = new ArrayList<>();
             Stream.concat(Cases.list(setup.get("options")).stream(), options.stream())
                     .forEach(option -> all.add((String) option));
-            server = RealServer.withoutBackups(all);
-            tokens.put("owner", server.token("owner", "admin"));
             String changes = json.source(setup.get("changes"));
             String body = "{\"changes\":" + changes.substring(0, changes.lastIndexOf(']'))
                     + (more.isEmpty() ? "]" : "," + more.substring(1)) + "}";
-            Got got = send(json, Map.of("path", "/v1/write", "token", "owner", "parts", List.of(body),
-                    "headers", List.of(List.of("Content-Type", "application/json"))));
-            equal("setup: " + got.body(), 200, got.status());
+            server = RealServer.withoutBackups(all, body);
+            Map<String, Object> knowledge = Cases.object(setup.get("knowledge"));
             for (Map.Entry<String, Object> token : Cases.object(setup.get("tokens")).entrySet()) {
-                String text = server.token(token.getKey(), (String) token.getValue());
-                tokens.put(token.getKey(), text);
-                clients.put(token.getKey(), new Client("http://127.0.0.1:" + server.port, text));
+                String name = token.getKey();
+                String role = (String) token.getValue();
+                String notes = (String) knowledge.getOrDefault(name, "none");
+                if (Cases.list(setup.get("people")).contains(name)) {
+                    people.put(name, server.join(name, role, notes));
+                }
+                String text = people.containsKey(name) ? people.get(name).token() : server.addUser(name, role, notes);
+                tokens.put(name, text);
+                clients.put(name, new Client("http://127.0.0.1:" + server.port, text));
             }
         }
 
         Got send(Cases.Json json, Map<String, Object> one) throws Exception {
-            return Cases.send(server.port, tokens, json, one);
+            if (!Boolean.TRUE.equals(one.get("signed"))) {
+                return Cases.send(server.port, tokens, json, one);
+            }
+            String signature = server.sign(people.get(one.get("token")), (String) one.get("path"),
+                    json.source(one.get("json")));
+            Map<String, Object> signed = new HashMap<>(one);
+            signed.put("headers", List.of(List.of("Honk-Signature", signature)));
+            return Cases.send(server.port, tokens, json, signed);
         }
 
         @Override
@@ -215,7 +227,9 @@ final class ConformanceTest {
         }
         for (Object change : Cases.list(body.get("changes"))) {
             Map<String, Object> members = Cases.object(change);
-            for (Object id : Arrays.asList(members.get("id"), Cases.object(members.get("record")).get("id"))) {
+            // In "remember", the record is only an id.
+            Object inRecord = members.get("record") instanceof Map<?, ?> record ? record.get("id") : null;
+            for (Object id : Arrays.asList(members.get("id"), inRecord)) {
                 if (id != null && !isRecordId(id instanceof Num number ? number.text() : String.valueOf(id))) {
                     return true;
                 }
@@ -326,7 +340,8 @@ final class ConformanceTest {
     /** Sends a case with the methods of the client. Returns null for a request that they cannot make. */
     private static Asked ask(CaseServer server, Map<String, Object> one) {
         Client client = one.get("token") instanceof String token ? server.clients.get(token) : null;
-        Request request = client == null || one.containsKey("raw") ? null : request(client, one);
+        Request request = client == null || one.containsKey("raw") || one.containsKey("signed")
+                    ? null : request(client, one);
         if (request == null) {
             return null;
         }
@@ -553,7 +568,7 @@ final class ConformanceTest {
                 isRead.put(method + " " + path, line.endsWith(" true"));
             }
         }
-        equal("calls with x-read", 19, isRead.size());
+        equal("calls with x-read", 25, isRead.size());
         Queue<String> sent = new ConcurrentLinkedQueue<>();
         String busy = "{\"error\":{\"code\":\"busy\",\"message\":\"a\"}}";
         FakeServer.Handler handler = (request, out) -> {

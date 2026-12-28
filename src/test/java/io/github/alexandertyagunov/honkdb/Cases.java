@@ -22,7 +22,8 @@ import java.util.TreeMap;
 final class Cases {
     static final Path FOLDER = Path.of("conformance/cases");
     private static final Set<String> MEMBERS =
-            Set.of("name", "method", "path", "token", "json", "parts", "headers", "raw", "times", "answer");
+            Set.of("name", "method", "path", "token", "signed", "json", "parts", "headers", "raw", "times",
+                    "answer");
     private static final Set<String> ANSWERS =
             Set.of("status", "code", "json", "has", "lacks", "headers", "text", "same_as");
     private static final Set<String> ERRORS =
