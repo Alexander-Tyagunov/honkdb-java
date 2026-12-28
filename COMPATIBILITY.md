@@ -34,6 +34,5 @@ this part opens the database. This is so with each client.
 ## Not tested
 
 - Windows.
-- An installation with Maven or Gradle.
 - A database or an answer over the internet. The tests use servers on the same computer.
 - The list of known vulnerabilities. No tool compared it with this code yet.
