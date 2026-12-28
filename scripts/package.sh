@@ -38,7 +38,7 @@ others=$("$jdk/bin/jar" --list --file "$out/$name.jar" |
     grep -vE '/$|^com/honkdb/[A-Za-z0-9$]+\.class$|^module-info\.class$|^META-INF/(LICENSE|MANIFEST\.MF)$' || true)
 [ -z "$others" ] || { echo "other files: $others" >&2; exit 1; }
 [ "$(find "$work/sources" -name '*.java' | wc -l)" -eq "$(wc -l < "$work/files")" ]
-for text in 'hnk_''[A-Za-z0-9]{16}' 'PRIVATE ''KEY-----' '/Use''rs/' '/ho''me/'; do
+for text in 'hnk''_[A-Za-z0-9]{16}' 'PRIVATE ''KEY-----' '/Use''rs/' '/ho''me/'; do
     if grep -rnE -- "$text" "$work" "$out/$name.pom"; then
         echo "remove the lines above" >&2
         exit 1
