@@ -356,7 +356,8 @@ public final class Types {
         /**
          * Any other operation of the server, such as "create_collection", with its members. A member can also
          * be a {@link List} or a {@link Map}. When the members have "expected", it needs at least one value, as in
-         * {@link #expecting}.
+         * {@link #expecting}. This is not so for "publish", "go_back" and "set_type", where "expected" is a version or
+         * a hash, and null has a meaning.
          */
         public static Change operation(String operation, Map<String, ?> members) {
             return new Change(operation, members);
@@ -415,6 +416,9 @@ public final class Types {
      * @param notes one entry for each {@link Change#remember}, in their order. It is empty when replayed is true. Then
      *     the whole write is saved. Do not send it again. Read the notes with {@link Client#recall} if you need their
      *     ids
+     * @param content one entry for each operation of the content of a website, such as "add_document" or "publish", in
+     *     their order. "create_content" has none. The values are as in {@link Content}. It is empty when the server did
+     *     not tell it, as in a repeated answer. Then the whole write is saved. Do not send it again
      * @param other the members of the answer that this version does not read, by name
      * @param replayed true when an earlier try of this call saved the changes, and its answer was lost. Then defaults
      *     is empty and triggers is null, also when the server added values or ran triggers. See
@@ -425,10 +429,27 @@ public final class Types {
             List<OptionalLong> insertedIds, long change, List<Defaults> defaults, boolean areDefaultsCut, Json triggers,
             Optional<List<AddedField>> addedFields, Optional<List<SecondLink>> secondLinks,
             Optional<List<Renamed>> renamed, Optional<Boolean> schemaKept, Optional<String> note,
-            Optional<List<SavedNote>> notes, Map<String, Json> other, boolean replayed, String requestId) {
+            Optional<List<SavedNote>> notes, Optional<List<Map<String, Object>>> content, Map<String, Json> other,
+            boolean replayed, String requestId) {
         @Override
         public String toString() {
             return "WriteResult(change " + change + ", " + insertedIds.size() + " new records)";
+        }
+    }
+
+    /**
+     * The answer of {@link Client#content}. Its values are null, {@link String}, {@link Boolean}, {@link Long},
+     * {@link Double}, {@link List} and {@link Map}. A whole number that a Long cannot hold is a
+     * {@link java.math.BigInteger}.
+     *
+     * @param answer all members of the answer
+     * @param next empty for a complete answer. If not, ask again with the same members and those of next
+     * @param requestId finds the call in the log of the server
+     */
+    public record Content(Map<String, Object> answer, Optional<Map<String, Object>> next, String requestId) {
+        @Override
+        public String toString() {
+            return "Content(more: " + next.isPresent() + ")";
         }
     }
 
@@ -457,6 +478,8 @@ public final class Types {
      * @param reuseRisk a text for a person: the risk of {@link Change#reuseNames}
      * @param schemaKept as in {@link WriteResult}, but always told
      * @param notes one entry for each {@link Change#remember}, in their order. The id of a new note is empty
+     * @param content as in {@link WriteResult}. The entry of a "publish" has the changes that visitors would see, and
+     *     their hash
      * @param other the members of the answer that this version does not read, by name
      * @param requestId finds the call in the log of the server
      */
@@ -464,8 +487,8 @@ public final class Types {
             List<RecordChange> records, long more, Json triggers, Optional<List<AddedField>> addedFields,
             Optional<List<SecondLink>> secondLinks, Optional<List<Renamed>> renamed,
             Optional<List<String>> rolesChanged, Optional<String> outside, Optional<String> olderVersions,
-            Optional<String> reuseRisk, boolean schemaKept, Optional<List<SavedNote>> notes, Map<String, Json> other,
-            String requestId) {
+            Optional<String> reuseRisk, boolean schemaKept, Optional<List<SavedNote>> notes,
+            Optional<List<Map<String, Object>>> content, Map<String, Json> other, String requestId) {
         @Override
         public String toString() {
             return "DryRunResult(" + records.size() + " records, " + more + " more)";

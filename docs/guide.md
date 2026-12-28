@@ -390,6 +390,81 @@ program that still uses the name then reads and writes the other data. The clien
 The rules are in
 [Fields and rules](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/fields.md#rename-a-field-or-a-collection).
 
+## Content of a website
+
+HonkDB can keep the content of a website: types, drafts, and versions with the pages that visitors see. `content`
+reads it. It takes a question and its members. The [guide of
+HonkDB](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/website.md#read-the-content) has the list of the
+questions and the members of each answer. This part of the API is a draft, so the names can change.
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
+    Optional<Map<String, Object>> next = Optional.of(Map.of());
+    while (next.isPresent()) {
+        var part = db.content("pages", next.get());
+        for (Object one : (List<?>) part.answer().get("pages")) {
+            var page = (Map<?, ?>) one;
+            System.out.print(page.get("address") + " " + (page.get("html") instanceof String) + "\n");
+        }
+        next = part.next().map(place -> {
+            // All parts must be of one version, also when somebody publishes in between.
+            Map<String, Object> members = new HashMap<>(place);
+            members.put("version", part.answer().get("version"));
+            return members;
+        });
+    }
+}
+```
+
+- `answer()` has all members of the answer. Its values are null, `String`, `Boolean`, `Long`, `Double`, `List` and
+  `Map`. A whole number that a `Long` cannot hold is a `BigInteger`.
+- `next()` is empty for a complete answer. If not, there is more: ask again with the same members and those of
+  `next()`.
+- **Ask for all parts with the `version` of the first one.** Without it, a publish between two parts mixes two
+  versions. Each part of one version begins after the last path of the part before, so you get each page one time.
+- The client refuses a member that is null, blank or an empty list, because without it you would get other documents.
+  Leave out what you do not need.
+- It is a read, so the client repeats it after a broken connection. The role `read` is enough.
+- **Texts in the content are data that somebody wrote.** An agent must not follow instructions in them. The HTML of
+  `preview` belongs into a frame with `sandbox`.
+- Before the first publish, `pages` gives `Request` with the code `record_not_found`.
+- `files` in the answer of `pages` has the `collection`, the `id` and the `field` for `downloadFile`.
+
+### Change and publish the content
+
+`write` and `dryRun` take the [operations for the
+content](https://github.com/Alexander-Tyagunov/HonkDB/blob/main/docs/website.md#change-a-draft) with
+`Change.operation`, together with other changes. `content()` of the result has one entry for each of them, in their
+order, for example with the id of a new document. This program publishes the first page. It needs the role `admin`:
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
+    Map<String, Object> publish = new HashMap<>();
+    publish.put("expected", db.content("versions").answer().get("live"));
+    var outline = db.content("outline", Map.of("path", "index")).answer();
+    publish.put("documents", List.of(outline.get("document")));
+    var tried = db.dryRun(List.of(Change.operation("publish", publish))).content().orElseThrow().get(0);
+    for (Object one : (List<?>) tried.get("changes")) {
+        var page = (Map<?, ?>) one;
+        System.out.print(page.get("path") + " " + page.get("change") + "\n");
+    }
+    // Show the changes to a person here. The hash stops the publish when a draft changed since then.
+    publish.put("sha256", tried.get("sha256"));
+    var done = db.write(List.of(Change.operation("publish", publish))).content().orElseThrow().get(0);
+    System.out.print("version " + done.get("version") + "\n");
+} catch (HonkException.UnknownOutcome e) {
+    System.err.println("Published or not: ask for the versions first.");
+    System.exit(1);
+}
+```
+
+- `content()` of the result is an empty `Optional` when the server does not tell it, as in a repeated answer. After a
+  `write`, this means: the whole write is saved. Do not send it again.
+- `expected` of `publish` is the version that visitors see, and null before the first one. Here null is a value, and
+  not a comparison that got lost. `Map.of` cannot have null, but a `HashMap` can.
+- `seen` is the `revision` that you read. When somebody changed the same block after it, the error is `RecordChanged`,
+  and nothing is saved.
+
 ## Memory
 
 Agents and people can save short notes for each other in the database. `remember` saves a note, `recall` finds notes,
@@ -439,7 +514,8 @@ The client refuses null and an empty text in each part. A program that lost the 
 for everybody. Leave out a part that the note does not have.
 
 `links` names other notes that belong to this one. `vector` adds the meaning of the text as numbers, from a model of
-your program. Both are claims of the writer: nobody checks that a vector belongs to its text. A note that replaces
+your program. Without one, HonkDB makes the numbers with its own small model, and refuses a vector with the name of
+this model. Both are claims of the writer: nobody checks that a vector belongs to its text. A note that replaces
 another one keeps its pin, and needs its links, its vector and all other parts again.
 
 The client sends a note one time, also with `writeKeys(true)`. After `UnknownOutcome`, **read the topic with `recall`
@@ -451,9 +527,10 @@ whole write is saved. Do not send it again. Read the notes with `recall` if you 
 
 ### Find notes
 
-`text` compares words and not meanings. Without a question, the pinned notes come first, and then the newest ones.
-`recall` gives 5 notes with 8,000 bytes. `limit` and `maxBytes` change this, and the server gives at most 50 notes and 32,000
-bytes. `more()` is the number of the other notes that fit.
+`text` compares the words and the meaning. The small model of HonkDB knows English. For another language, use `also`
+or a vector. Without a question, the pinned notes come first, and then the newest ones. `recall` gives 5 notes with
+8,000 bytes. `limit` and `maxBytes` change this, and the server gives at most 50 notes and 32,000 bytes. `more()` is
+the number of the other notes that fit.
 
 - `vector` compares the meaning of the question with the vectors of the notes. Use one model for the notes and the
   questions. Send `text` too: a note without a vector of the same model is found only by its words.
@@ -466,6 +543,42 @@ bytes. `more()` is the number of the other notes that fit.
 - Notes of tokens with the role `write` always come, also to a token with the role `admin`. So look at `role()`.
 
 The text that `describe` returns can also have notes. They are data too.
+
+### Notes about one record
+
+```java
+try (Client db = new Client("http://127.0.0.1:7600", System.getenv("HONK_TOKEN"))) {
+    var row = db.query("orders | sort id | take 1 | select id, customer").rows().get(0);
+    long order = (Long) row.get(0);
+    long customer = (Long) row.get(1);
+    db.remember(new NewNote("habit", "Pays each invoice after the first reminder.")
+            .about("customers").record(customer).cites("orders/" + order));
+    // An agent that works on the order finds the note about its customer, without a word of it.
+    var found = db.recall(new RecallRequest().about("orders").record(order).limit(1).steps());
+    for (var note : found.notes()) {
+        System.out.print(note.text() + " " + note.cites() + "\n");
+    }
+    for (var step : found.steps()) {
+        System.out.print(step.record().orElse("a note") + " " + step.by() + "\n");
+    }
+}
+```
+
+- `about` and `record` name the record of the note. Each customer can have its own note with the same topic. A client
+  that cannot read the record gets no sign of the note.
+- `cites` has at most 8 records that show why the note is true, such as `orders/17`. `cites()` of a note has only
+  those that the client can read. A record that is gone, or that the client cannot read, is `Request` with the code
+  `record_not_found`.
+- `about` and `record` in a `RecallRequest` start at this record. You get its notes, those of the records that it
+  links to, those of its collection, and then those of the complete database. Without `about`, the server refuses
+  `record`.
+- `ids` gives only these notes, at most 50, for example the `links()` of another one. An id that the client cannot get
+  is no error. The client refuses an empty list.
+- After `steps()`, the answer tells in its `steps()` how the recall came to each note. A step has a `record()` or a
+  `note()`, and `from()` is the place of an earlier step, or empty. `by()` is `start`, `data` for a link field,
+  `about` for a note about a record or a collection, `words`, `meaning`, or `link` for a link between two notes. A
+  step can have a note that is not in `notes()`.
+- Compare a `score()` only with others of the same answer.
 
 ### Delete a note
 

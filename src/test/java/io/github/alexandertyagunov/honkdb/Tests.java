@@ -40,7 +40,8 @@ final class Tests {
             EditServerTest.class, EditTest.class, ExportTest.class, FileHashTest.class, HttpTest.class, IdsTest.class,
             KeysServerTest.class, KeysTest.class, LimitsTest.class, LoadTest.class, MemoryTest.class, NamesTest.class,
             PatternsTest.class, ProcessTest.class, RenameTest.class, SchemaTest.class, SchemasTest.class,
-            SecurityTest.class, ServerTest.class, StackTest.class, TlsTest.class, ValuesTest.class, WaitingTest.class);
+            SecurityTest.class, ServerTest.class, StackTest.class, TlsTest.class, ValuesTest.class, WaitingTest.class,
+            WebsiteTest.class);
 
     private Tests() {}
 

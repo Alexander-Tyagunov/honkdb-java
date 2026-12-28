@@ -250,7 +250,8 @@ final class ContractTest {
             equal("write",
                     new WriteResult(List.of(OptionalLong.of(9)), 41, List.of(new Defaults("orders", 9, want)), true,
                             null, Optional.of(List.of()), Optional.of(List.of()), Optional.of(List.of()),
-                            Optional.of(false), Optional.empty(), Optional.of(List.of()), Map.of(), false, ID),
+                            Optional.of(false), Optional.empty(), Optional.of(List.of()), Optional.of(List.of()),
+                            Map.of(), false, ID),
                     client.write(INSERT));
 
             List<RecordChange> changes = List.of(
@@ -264,7 +265,7 @@ final class ContractTest {
                     new DryRunResult(
                             changes, 2, null, Optional.of(List.of()), Optional.of(List.of()), Optional.of(List.of()),
                             Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), false,
-                            Optional.of(List.of()), Map.of(), ID),
+                            Optional.of(List.of()), Optional.of(List.of()), Map.of(), ID),
                     client.dryRun(INSERT));
 
             String entry = "\"change\":41,\"at\":\"2026-12-24T04:33:42.5Z\",\"by\":\"web\","

@@ -641,17 +641,23 @@ final class ServerTest {
         return new String(chars);
     }
 
+    private static String runExamples(String address, String token) throws Exception {
+        Path folder = Files.createTempDirectory("examples");
+        String out = runExamples(folder, address, token, List.of("WriteExample", "QueryExample", "EditExample",
+                "FilesExample", "AddFieldsExample", "ReplaceFileExample", "MemoryExample", "PatternExample",
+                "SchemaExample", "ExportExample", "LoadExample"));
+        equal("download", "24.50 EUR\n", Files.readString(folder.resolve("bill.txt")));
+        // The server can send 24.50 or 24.5.
+        return out.replace("24.50", "24.5");
+    }
+
     /**
      * Compiles the files of src/example and runs them as programs of their own. It never takes a program from a
      * document. An example gets nothing of the person who runs the test, such as a token.
      */
-    private static String runExamples(String address, String token) throws Exception {
-        Path folder = Files.createTempDirectory("examples");
+    static String runExamples(Path folder, String address, String token, List<String> names) throws Exception {
         List<String> command = new ArrayList<>(List.of(Tests.program("javac"), "-proc:none", "-cp",
                 System.getProperty("java.class.path"), "-d", folder.toString()));
-        List<String> names = List.of("WriteExample", "QueryExample", "EditExample", "FilesExample", "AddFieldsExample",
-                "ReplaceFileExample", "MemoryExample", "PatternExample", "SchemaExample", "ExportExample",
-                "LoadExample");
         for (String name : names) {
             Path file = folder.resolve(name + ".java");
             String source = Files.readString(Path.of("src/example/java", name + ".java"));
@@ -665,8 +671,6 @@ final class ServerTest {
             out.append(Tests.execute(folder, Map.of("HONK_TOKEN", token), List.of(Tests.program("java"), "-cp",
                     folder + ":" + System.getProperty("java.class.path"), name)));
         }
-        equal("download", "24.50 EUR\n", Files.readString(folder.resolve("bill.txt")));
-        // The server can send 24.50 or 24.5.
-        return out.toString().replace("24.50", "24.5");
+        return out.toString();
     }
 }

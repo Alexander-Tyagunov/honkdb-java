@@ -19,6 +19,7 @@ import io.github.alexandertyagunov.honkdb.Loads.LoadResult;
 import io.github.alexandertyagunov.honkdb.Memory.NewNote;
 import io.github.alexandertyagunov.honkdb.Memory.Note;
 import io.github.alexandertyagunov.honkdb.Memory.RecallRequest;
+import io.github.alexandertyagunov.honkdb.Memory.RecallStep;
 import io.github.alexandertyagunov.honkdb.Memory.Recalled;
 import io.github.alexandertyagunov.honkdb.Memory.Vector;
 import io.github.alexandertyagunov.honkdb.Patterns.PatternColumn;
@@ -70,6 +71,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
@@ -226,10 +229,12 @@ final class SecurityTest {
         Stats stats = new Stats(VALUE, 1, 1, false, Duration.ZERO);
         byte[] bytes = VALUE.getBytes(StandardCharsets.UTF_8);
         Optional<String> text = Optional.of(VALUE);
-        Note note = new Note(1, VALUE, VALUE, text, text, text, text, true, Optional.empty(), List.of(), VALUE,
-                VALUE, 1,
+        Note note = new Note(1, VALUE, VALUE, text, text, text, text, true, Optional.empty(), List.of(),
+                OptionalLong.of(1), List.of(VALUE), VALUE, VALUE, 1,
                 Instant.EPOCH, Instant.EPOCH);
-        NewNote newNote = new NewNote(VALUE, VALUE).about(VALUE);
+        RecallStep step = new RecallStep(OptionalLong.empty(), text, VALUE, OptionalInt.empty(),
+                OptionalDouble.empty());
+        NewNote newNote = new NewNote(VALUE, VALUE).about(VALUE).cites(VALUE);
         PatternPart part = new PatternPart(0, 0, 0, VALUE);
         PatternExample example = new PatternExample(1, VALUE, false, false, OptionalLong.empty());
         PatternColumn column = new PatternColumn(0, 1, 0, List.of(example), VALUE);
@@ -248,7 +253,8 @@ final class SecurityTest {
                 new LoadDryRun(1, 1, 1, Optional.of(List.of(VALUE)), Map.of("new", json), ID),
                 part, example, column, new PatternResult(List.of(part), List.of(), Optional.of(column), ID),
                 new PatternRequest(VALUE).values(List.of(VALUE)).field(VALUE, VALUE), note,
-                new Recalled(List.of(note), 0, 0, ID), newNote, Change.remember(newNote),
+                new Recalled(List.of(note), 0, 0, List.of(step), ID), step,
+                new Types.Content(record, Optional.of(record), ID), newNote, Change.remember(newNote),
                 new RecallRequest().text(VALUE), new Vector(VALUE, new float[] {1}), json, state, change,
                 defaults, entry, stats, renamed,
                 INSERT.get(0), Param.choice(VALUE), Param.link(VALUE, 1), new Query(VALUE, record, 0, VALUE),
@@ -256,10 +262,12 @@ final class SecurityTest {
                 new Result(List.of(VALUE), List.of(VALUE), List.of(List.of(VALUE)), stats, ID),
                 new WriteResult(List.of(OptionalLong.of(1)), 1, List.of(defaults), false, json,
                         Optional.of(List.of()), Optional.of(List.of()), Optional.of(List.of(renamed)),
-                        Optional.of(true), Optional.of(VALUE), Optional.of(List.of()), Map.of("new", json), true, ID),
+                        Optional.of(true), Optional.of(VALUE), Optional.of(List.of()),
+                        Optional.of(List.of(record)), Map.of("new", json), true, ID),
                 new DryRunResult(List.of(change), 0, json, Optional.of(List.of()), Optional.of(List.of()),
                         Optional.of(List.of(renamed)), Optional.of(List.of(VALUE)), Optional.of(VALUE),
-                        Optional.of(VALUE), Optional.of(VALUE), true, Optional.of(List.of()), Map.of("new", json), ID),
+                        Optional.of(VALUE), Optional.of(VALUE), true, Optional.of(List.of()),
+                        Optional.of(List.of(record)), Map.of("new", json), ID),
                 new History(List.of(entry), List.of(change), 0, ID), new NewFile(VALUE, VALUE, bytes),
                 // No object shows a hash, which is as private as the file.
                 new StoredFile(VALUE, bytes, Optional.of(VALUE), ID),
@@ -303,7 +311,8 @@ final class SecurityTest {
                 Change.addFields Change.delete Change.expecting Change.filling Change.forget Change.insert
                 Change.operation Change.ref Change.remember Change.renameCollection Change.renameField Change.reuseNames
                 Change.rolesCanUse Change.toString Change.undo Change.update
-                Client.backup Client.builder Client.close Client.describe Client.downloadFile Client.dryRun
+                Client.backup Client.builder Client.close Client.content Client.describe Client.downloadFile
+                Client.dryRun
                 Client.edit Client.forget Client.health Client.history Client.info Client.query Client.ready
                 Client.recall Client.remember Client.toString Client.tryPattern
                 Client.uploadFile Client.write
@@ -315,13 +324,14 @@ final class SecurityTest {
                 HonkException.code HonkException.end HonkException.operation HonkException.position
                 HonkException.requestId HonkException.serverHint HonkException.serverMessage
                 HonkException.start HonkException.status
-                NewNote.about NewNote.also NewNote.links NewNote.pinned NewNote.replaces NewNote.source
+                NewNote.about NewNote.also NewNote.cites NewNote.links NewNote.record NewNote.pinned
+                NewNote.replaces NewNote.source
                 NewNote.space NewNote.toString NewNote.until NewNote.vector
                 PatternRequest.field PatternRequest.toString PatternRequest.values
                 Param.choice Param.link Param.money Param.toString
                 RecallRequest.about RecallRequest.fromOthers RecallRequest.limit RecallRequest.maxBytes
                 RecallRequest.pinned RecallRequest.space RecallRequest.text RecallRequest.toString RecallRequest.topic
-                RecallRequest.vector Vector.toString
+                RecallRequest.vector RecallRequest.record RecallRequest.ids RecallRequest.steps Vector.toString
                 RecordView.getAppointment RecordView.getBoolean RecordView.getDate RecordView.getDecimal
                 RecordView.getDouble RecordView.getInstant RecordView.getLink RecordView.getLong RecordView.getString
                 RecordView.isNull RecordView.toString""".split("\\s+"))), got);
@@ -427,6 +437,8 @@ final class SecurityTest {
                 src/example/java/QueryExample.java src/example/java/WriteExample.java
                 src/example/java/AddFieldsExample.java src/example/java/ReplaceFileExample.java
                 src/example/java/MemoryExample.java src/example/java/PatternExample.java
+                src/example/java/PagesExample.java src/example/java/PublishExample.java
+                src/example/java/MemoryRecordExample.java src/main/java/Contents.java src/test/java/WebsiteTest.java
                 src/main/java/Patterns.java src/test/java/PatternsTest.java
                 src/example/java/SchemaExample.java src/example/java/ExportExample.java
                 src/example/java/LoadExample.java src/main/java/Export.java src/main/java/Lines.java
@@ -461,12 +473,13 @@ final class SecurityTest {
         StringBuilder examples = new StringBuilder();
         for (String name : List.of("QueryExample", "EditExample", "WriteExample", "FilesExample", "AddFieldsExample",
                 "ReplaceFileExample", "MemoryExample", "PatternExample",
-                "SchemaExample", "ExportExample", "LoadExample")) {
+                "SchemaExample", "ExportExample", "LoadExample", "PagesExample", "PublishExample",
+                "MemoryRecordExample")) {
             examples.append(Files.readString(Path.of("src/example/java", name + ".java")));
         }
         String[] blocks = (Files.readString(Path.of("docs/guide.md")) + Files.readString(Path.of("README.md")))
                 .split("```java\n");
-        equal("examples in the guide and the README", 12, blocks.length - 1);
+        equal("examples in the guide and the README", 15, blocks.length - 1);
         for (int i = 1; i < blocks.length; i++) {
             String block = blocks[i].substring(0, blocks[i].indexOf("```"));
             String body = block.indent(8).replaceAll("(?m)^ +$", "");

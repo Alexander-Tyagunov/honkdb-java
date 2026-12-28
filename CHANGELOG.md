@@ -54,3 +54,7 @@ The first version of the client, for HonkDB 0.2.0 or later and version 1 of its 
 - A dry run without a readable answer is `UnknownOutcome`.
 - The client knows the codes `already_used`, `role_in_use` and `wrong_signature` of HonkDB. A write with one of them
   saved nothing.
+- `content` reads the content of a website, which is a draft in HonkDB. `write` and `dryRun` take its operations, and
+  their results have `content()`. Before, the client refused the `expected` of `publish`, `go_back` and `set_type`.
+- A note can be about one record, with `about` and `record`, and name its proof in `cites`. `RecallRequest` takes
+  `record`, `ids` and `steps`, and `steps()` of the answer tells how it came to each note.
